@@ -59,7 +59,6 @@ export default class Status extends View {
         if (focused()?.terminal !== id) return;
         this.terminal = id;
         this.live = live;
-        this.pending = live && snapshot.pending;
         this.tokens = live && snapshot.tokens;
         this.harness = live && snapshot.harness;
         this.servers = servers;
@@ -76,7 +75,6 @@ export default class Status extends View {
       .on_size_change(({ width }, cx) => { this.width = Math.max(0, width - 28); cx.notify(); });
     if (this.terminal !== focused()?.terminal) return body;
     if (!this.live) return body.child(section("PI", "NO ACTIVE SESSION", t));
-    if (this.pending) body.child(section("PERMISSION", "ANSWER IN PI", t));
     if (this.tokens) {
       body.child(section("SESSION", "PI TOKENS", t))
         .child(metric("Input", this.tokens.input, t.ansi6))

@@ -41,7 +41,7 @@ if __name__ == '__main__':
             time.sleep(.2)
         assert path.exists(), 'Pi did not publish a status snapshot; check project trust and installation'
         data = json.loads(path.read_text())
-        assert 'tokens' in data and data['pending'] == 0 and abs(data['at']/1000-time.time()) < 15
+        assert 'tokens' in data and abs(data['at']/1000-time.time()) < 15
         print('Fresh TUI snapshot in a background tab')
         assert 'finite-ok' in service('run', 'finite', '--', 'printf', 'finite-ok')
         assert 'No managed' in service('list')

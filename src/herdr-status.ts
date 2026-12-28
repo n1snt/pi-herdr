@@ -19,19 +19,6 @@ export default function herdrStatus(pi: ExtensionAPI) {
   let timer: NodeJS.Timeout | undefined;
   let quota: { at: number; plan: string; limits: Limit[] } | undefined;
 
-  const pending = new Set<string>();
-  let current: ExtensionContext | undefined;
-  function prompt(data: unknown, open: boolean) {
-    const id = (data as { requestId?: unknown })?.requestId;
-    if (!current || typeof id !== "string" || !id) return;
-    if (open) pending.add(id);
-    else if (!pending.delete(id)) return;
-    publish(current);
-  }
-  // Observe only. Never persist commands, choices, request IDs or reasons.
-  pi.events.on("permissions:ui_prompt", event => prompt(event, true));
-  pi.events.on("permissions:decision", event => prompt(event, false));
-
   function publish(ctx: ExtensionContext) {
     try {
       const config = {
@@ -58,7 +45,7 @@ export default function herdrStatus(pi: ExtensionAPI) {
       // Never persist MCP settings, provider headers, or raw stream events.
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ at: Date.now(), mcp, quota, tokens, harness, pending: pending.size }), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ at: Date.now(), mcp, quota, tokens, harness }), { mode: 0o600 });
       renameSync(tmp, file);
     } catch { /* Reporting must not interrupt the session. */ }
   }
@@ -85,8 +72,6 @@ export default function herdrStatus(pi: ExtensionAPI) {
     if (ctx.mode !== "tui") return;
     clearInterval(timer);
     quota = undefined;
-    current = ctx;
-    pending.clear();
     timer = setInterval(() => publish(ctx), 5000);
     timer.unref();
     publish(ctx);
@@ -114,8 +99,6 @@ export default function herdrStatus(pi: ExtensionAPI) {
     if (!timer) return;
     clearInterval(timer);
     timer = undefined;
-    current = undefined;
-    pending.clear();
     try { rmSync(file, { force: true }); } catch { /* Snapshots also expire. */ }
   });
 }

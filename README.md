@@ -4,22 +4,21 @@ Native [Herdr](https://herdr.dev) panels for [Pi](https://pi.dev), plus optional
 
 - **Agents:** focus and pin agents, see blocked work, expand subagents and see elapsed times. With `pi-subagents`, the panel follows foreground and background work.
 - **Status:** input/output tokens, cache reuse, tool calls and errors, compactions, configured MCP servers and Codex quota windows when available. Follows the focused terminal. No dependency on a personal harness.
-- **Permissions:** an optional `@gotgenes/pi-permission-system` prompt lights up the status panel. Review and answer in Pi. The mod cannot grant permission, set rules or submit terminal input.
 - **Services:** start, observe, promote, restart and stop foreground jobs without changing tabs. Disabled by default.
 
-## Install 1.1.0
+## Install 1.2.0
 
 Tested on macOS with Pi 1.12.0, Node 24, Herdr desktop 0.1.21 and hc 0.1.23. Open Herdr once first. Make sure `pi`, `herdr-app` and `hc` are on PATH. Services also need Python 3.9+ and a POSIX system.
 
 ```sh
-git clone --branch v1.1.0 --depth 1 https://github.com/n1snt/pi-herdr.git
+git clone --branch v1.2.0 --depth 1 https://github.com/n1snt/pi-herdr.git
 cd pi-herdr
 pi install "$PWD"
 node bin/setup.mjs check
 node bin/setup.mjs install
 ```
 
-Keep the checkout in place. Pi loads it directly. Setup links three mods and a new `pi-herdr` layout into `~/.config/herdr-app` (or `HERDR_APP_HOME`). It refuses to replace unrelated files. No postinstall scripts or changes to your selected layout. Run `/reload` in existing Pi terminals. Switch to the supplied layout with:
+Keep the checkout in place. Pi loads it directly. Setup links two mods and a new `pi-herdr` layout into `~/.config/herdr-app` (or `HERDR_APP_HOME`). It refuses to replace unrelated files. No postinstall scripts or changes to your selected layout. Run `/reload` in existing Pi terminals. Switch to the supplied layout with:
 
 ```sh
 herdr-app do layout.switch --name pi-herdr
@@ -35,22 +34,6 @@ Or keep your layout and use these block contents in your own copy:
 ```
 
 `part: "spaces"` shows the workspace list. The panels inherit Herdr's theme. The supplied layout uses Herdr's built-in `tabs` and `workspace-chrome` assets.
-
-## Optional native permissions
-
-The standard permission package still works unchanged. To replace its decision display you need the opt-in [companion presenter proposal](https://github.com/gotgenes/pi-packages/pull/1243), not the unmodified 58.1.1 entry. This feature requires Python 3 and a local Unix socket. Do not load two permission extensions.
-
-For an operator-owned wrapper where the fork is installed as a dependency, use the following instead of the default permission entry:
-
-```ts
-import { withPromptPresenter } from "@gotgenes/pi-permission-system/presenter";
-import { herdrPresenter } from "@n1snt/pi-herdr/src/presenter.ts";
-export default withPromptPresenter(herdrPresenter);
-```
-
-The supplied layout has a floating controller and a hidden 164px block beneath the terminal column. For a custom layout copy both `pi-prompt-sync` and `pi-prompt` from `layouts/pi-herdr.json`. Only the current space, tab, pane and terminal can display a request. Switching away hides the panel without denying the request. Ctrl+O returns to Pi for full details. Pi handles hotkeys, editing, save review, timeouts and final confirmation. Clicking selects only. On a mouse-selected grant, Enter first opens full review in Pi. No IPC message grants a request.
-
-During a prompt, a private directory under `~/.cache/pi-herdr/prompts` holds a transient ID, timestamp and Unix socket. The bounded display text crosses the socket, not files or shell arguments. Local processes running as your user are within the display trust boundary; this is not a sandbox. If acknowledgement stops, the inline dialog returns automatically. Set `PI_HERDR_PROMPTS=0` to keep the original display.
 
 ## Optional service management
 
@@ -80,7 +63,7 @@ Use foreground argv only. No detached processes. Jobs receive the requested work
 
 ## Data and troubleshooting
 
-Pi writes per-terminal snapshots under `~/.cache/pi-herdr/`. They contain counts, server and agent display names, state, timestamps and available quota metrics, not prompts, provider headers or transcripts. The panels ignore snapshots older than 15 seconds. Optional service bookkeeping is under `services/`; Herdr itself holds terminal history. Treat output as untrusted. No approval is accepted from these files.
+Pi writes per-terminal snapshots under `~/.cache/pi-herdr/`. They contain counts, server and agent display names, state, timestamps and available quota metrics, not prompts, provider headers or transcripts. The panels ignore snapshots older than 15 seconds. Optional service bookkeeping is under `services/`; Herdr itself holds terminal history. Treat output as untrusted.
 
 If status is empty, check that the focused pane runs interactive Pi and reload it. If upgrading from a custom bridge, disable its duplicate extensions first. For diagnostics run `node bin/setup.mjs check` and `herdr-app status`.
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const app = process.env.HERDR_APP_HOME || join(homedir(), '.config/herdr-app');
-const mods = ['pi-herdr-agents', 'pi-herdr-status', 'pi-herdr-prompt'];
+const mods = ['pi-herdr-agents', 'pi-herdr-status'];
 const [action, ...options] = process.argv.slice(2);
 const usage = 'Usage: pi-herdr install [--services] | check | uninstall';
 

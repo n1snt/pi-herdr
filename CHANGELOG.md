@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+Removed the permission presenter, display and status tracking. Pi handles permissions directly. If upgrading from 1.1.0, uninstall its links first and restore the stock permission extension instead of a custom wrapper.
+
 ## 1.1.0
 
 Optional native permission panel for the focused local terminal, using the proposed permission-system presenter. Grants stay under Pi keyboard control; stock installations retain their existing behavior.

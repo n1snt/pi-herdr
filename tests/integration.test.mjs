@@ -38,25 +38,20 @@ function start(t, id, mode = 'tui') {
   return {bus, ctx, shutdown};
 }
 
-test('independent local terminals, permission lifecycle, quota privacy and shutdown', t => {
+test('independent local terminals, quota privacy and shutdown', t => {
   const dir = join(home(t), '.cache/pi-herdr');
   const a = start(t, 't4p'); start(t,'t2');
   const file = join(dir,'status-t4p.json');
   const snapshot = () => JSON.parse(readFileSync(file));
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(snapshot().tokens.input,8);
-  const event = {requestId:'private-id', request:{command:'private-command'}};
-  a.bus.emit('permissions:ui_prompt',event);
-  a.bus.emit('permissions:ui_prompt',event);
   a.bus.emit('after_provider_response',{headers:{'x-codex-primary-used-percent':30,
     'x-codex-primary-window-minutes':300,'x-codex-primary-reset-at':Date.now()/1000+600,other:'private-header'}},a.ctx);
-  assert.equal(snapshot().pending,1);
+  assert.deepEqual(Object.keys(snapshot()).sort(), ['at','harness','mcp','quota','tokens']);
   assert.equal(snapshot().quota.limits[0].left,70);
   assert.doesNotMatch(readFileSync(file,'utf8'),/private-/);
-  assert.equal(JSON.parse(readFileSync(join(dir,'status-t2.json'))).pending,0);
-  a.bus.emit('permissions:decision',event);
+  assert.equal(JSON.parse(readFileSync(join(dir,'status-t2.json'))).quota,undefined);
   a.bus.emit('model_select',{},a.ctx);
-  assert.equal(snapshot().pending,0);
   assert.equal(snapshot().quota,undefined);
   a.shutdown(); assert.ok(!existsSync(file));
 });
