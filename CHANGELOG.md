@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+Optional native permission panel for the focused local terminal, using the proposed permission-system presenter. Grants stay under Pi keyboard control; stock installations retain their existing behavior.
+
 ## 1.0.2
 
 Keep Pi/Herdr installation and checks in Bash. For compound commands, identify the foreground job to run separately and explain how to avoid inline shell wrappers.

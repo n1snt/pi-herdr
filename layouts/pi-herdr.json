@@ -1,4 +1,5 @@
 {
+  "floating": [{ "id": "pi-prompt-sync", "edge": "bottom", "align": "start", "content": { "mod": "pi-herdr-prompt", "props": { "controller": true } } }],
   "id": "root", "title": "Pi Herdr", "type": "row",
   "children": [
     { "id": "sidebar", "type": "column", "size": { "px": 260 }, "min": 200,
@@ -8,7 +9,8 @@
       ] },
     { "id": "work", "type": "column", "children": [
         { "id": "tabs", "type": "block", "size": { "px": 44 }, "content": { "mod": "tabs" } },
-        { "id": "main", "type": "block", "content": { "tab": "active" } }
+        { "id": "main", "type": "block", "content": { "tab": "active" } },
+        { "id": "pi-prompt", "type": "block", "hidden": true, "size": { "px": 164 }, "content": { "mod": "pi-herdr-prompt" } }
       ] },
     { "id": "status", "type": "block", "size": { "px": 300 }, "min": 220, "content": { "mod": "pi-herdr-status" } }
   ]
