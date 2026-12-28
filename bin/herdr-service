@@ -15,6 +15,8 @@ import sys
 import time
 
 SELF = str(Path(__file__).resolve())
+PACKAGED = str(Path.home() / '.local/share/pi-herdr/bin/herdr-service')
+LEGACY_STOW = str(Path.home() / 'code/dotfiles/stow/pi/.local/bin/herdr-service')
 NAME = r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}'
 
 
@@ -266,7 +268,11 @@ class Services:
             raise RuntimeError(f'Unknown service: {name}')
         terminal = self.ids[name]
         data = info(terminal)
-        if data['argv'][:4] != [SELF, '_run', self.owner, name] or data['address'] != terminal:
+        # Only the packaged manager inherits services from the old Stow entry point.
+        runners = (SELF, LEGACY_STOW) if SELF == PACKAGED else (SELF,)
+        argv = data['argv']
+        if (not argv or argv[0] not in runners or argv[1:4] != ['_run', self.owner, name]
+                or data['address'] != terminal):
             raise RuntimeError(f'{name}: terminal ownership changed; refusing to touch it')
         if data['state'] == 'live' and terminal not in self.panes and not self.pending(terminal).exists():
             raise RuntimeError(f'{name}: managed terminal moved outside this tab')

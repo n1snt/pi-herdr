@@ -1,6 +1,6 @@
 {
   "name": "@n1snt/pi-herdr",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Native Herdr panels for Pi agents, subagents, usage and local development services.",
   "license": "MIT",
   "type": "module",

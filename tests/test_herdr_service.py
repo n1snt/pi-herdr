@@ -23,6 +23,39 @@ class ServicesTest(unittest.TestCase):
         self.data = {'state': 'live', 'address': 't2', 'keep': False,
                      'argv': [service.SELF, '_run', 't1', 'web', '/tmp', '/bin', 'npm', 'run', 'dev']}
 
+    def test_packaged_manager_recognizes_stow_and_cleans_finished_service(self):
+        packaged = str(Path.home() / '.local/share/pi-herdr/bin/herdr-service')
+        legacy = str(Path.home() / 'code/dotfiles/stow/pi/.local/bin/herdr-service')
+        doc = {'value': {'spaces': [{'tabs': [{'id': 'tab', 'root': {'type': 'block'}}]}]}}
+        with patch.object(service, 'SELF', packaged), patch.object(service, 'info', return_value=self.data), \
+                patch.object(service, 'tab_for', return_value=('tab', {})), \
+                patch.object(service, 'document', return_value=doc), patch.object(service, 'call') as call:
+            for runner in (packaged, legacy):
+                self.data['argv'][0] = runner
+                self.assertEqual(self.manager.live(), ['t2'])
+            self.data['state'] = 'finished'
+            self.manager.save()
+            self.manager.stop('web')
+            self.assertEqual(self.manager.file.read_text(), '{}')
+            call.assert_not_called()
+
+    def test_migration_rejects_other_paths_and_changed_identity(self):
+        packaged = str(Path.home() / '.local/share/pi-herdr/bin/herdr-service')
+        legacy = str(Path.home() / 'code/dotfiles/stow/pi/.local/bin/herdr-service')
+        with patch.object(service, 'SELF', packaged), patch.object(service, 'info', return_value=self.data), \
+                patch.object(service, 'call') as call:
+            for runner, action, owner, name, tid in [
+                    ('/tmp/herdr-service', '_run', 't1', 'web', 't2'),
+                    (legacy, 'start', 't1', 'web', 't2'),
+                    (legacy, '_run', 't9', 'web', 't2'),
+                    (legacy, '_run', 't1', 'other', 't2'),
+                    (legacy, '_run', 't1', 'web', 't9')]:
+                self.data.update(argv=[runner, action, owner, name], address=tid)
+                with self.subTest(data=self.data), self.assertRaisesRegex(RuntimeError, 'ownership'):
+                    self.manager.stop('web')
+            call.assert_not_called()
+            self.assertEqual(self.manager.ids, {'web': 't2'})
+
     def test_deny_detached_or_shell_launch(self):
         for argv in [['docker', 'compose', 'up', '-d'], ['docker-compose', 'up', '--wait'],
                      ['docker', 'run', '-dit', 'redis'], ['sh', '-c', 'npm run dev'], ['nohup', 'app']]:

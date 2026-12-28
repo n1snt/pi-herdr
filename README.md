@@ -7,12 +7,12 @@ Native [Herdr](https://herdr.dev) panels for [Pi](https://pi.dev), plus optional
 - **Permissions:** an optional `@gotgenes/pi-permission-system` prompt lights up the status panel. Review and answer in Pi. The mod cannot grant permission, set rules or submit terminal input.
 - **Services:** start, observe, promote, restart and stop foreground jobs without changing tabs. Disabled by default.
 
-## Install 1.0.0
+## Install 1.0.1
 
 Tested on macOS with Pi 1.12.0, Node 24, Herdr desktop 0.1.21 and hc 0.1.23. Open Herdr once first. Make sure `pi`, `herdr-app` and `hc` are on PATH. Services also need Python 3.9+ and a POSIX system.
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/n1snt/pi-herdr.git
+git clone --branch v1.0.1 --depth 1 https://github.com/n1snt/pi-herdr.git
 cd pi-herdr
 pi install "$PWD"
 node bin/setup.mjs check
