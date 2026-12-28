@@ -60,10 +60,6 @@ function project(words: string[], cwd: string, seen: Set<string>): Decision {
   const args = words.slice(1);
   const key = JSON.stringify([cwd, ...words]);
   if (cmd === 'herdr-service') return;
-  if (/^(sh|bash|zsh|fish)$/.test(cmd)) {
-    const flag = args.findIndex(w => /^-\w*c$/.test(w));
-    if (flag >= 0) return classify(args[flag + 1] ?? '', cwd, seen);
-  }
   const flag = args.findIndex(w => ['--prefix', '--cwd', '-C', '--dir'].includes(w));
   if (flag >= 0 && args[flag + 1]) {
     cwd = resolve(cwd, args[flag + 1]);
@@ -116,7 +112,14 @@ function project(words: string[], cwd: string, seen: Set<string>): Decision {
       ambiguous = /(?:^|[._-])(worker|consumer|subscriber|poller|daemon|listener)s?\b/.test(args[args.indexOf('-m') + 1] ?? '');
     } else {
       const index = args.findIndex(a => /\.(py|[cm]?[jt]s)$/.test(a));
-      ambiguous = index >= 0 && !args.includes('--test');
+      // Only known maintenance invocations, not arbitrary scripts named setup or install.
+      const maintenance = index === 0 && (
+        (cmd === 'node' && /(?:^|\/)bin\/setup\.mjs$/.test(args[0]) &&
+          /^(check|uninstall|install(?: --services)?)$/.test(args.slice(1).join(' '))) ||
+        (/^python[\d.]*$/.test(cmd) && /(?:^|\/)scripts\/pi-herdr\.py$/.test(args[0]) &&
+          (args.length === 1 || (args.length === 2 && args[1].endsWith('.tgz'))))
+      );
+      ambiguous = index >= 0 && !args.includes('--test') && !maintenance;
       if (index >= 0) target = args[index].endsWith('manage.py') ? args[index + 1] ?? '' : basename(args[index]);
     }
   } else if (words[0].startsWith('./') || words[0].endsWith('.sh')) {
@@ -127,7 +130,7 @@ function project(words: string[], cwd: string, seen: Set<string>): Decision {
 
   if (body && !seen.has(key) && seen.size < 16) {
     seen.add(key);
-    if (classify(body, cwd, seen) === 'start') return 'start';
+    if (classify(body, cwd, seen)?.mode === 'start') return 'start';
   }
   // Optional project declarations are exact argv arrays, never shell patterns.
   const file = source(join(cwd, '.pi/services.json'));
@@ -143,8 +146,10 @@ function project(words: string[], cwd: string, seen: Set<string>): Decision {
   return ambiguous && !finite.test(target) ? 'run' : undefined;
 }
 
-function classify(command: string, cwd: string, seen = new Set<string>()): Decision {
-  let decision: Decision = undefined;
+type Match = { mode: 'start' | 'run'; words: string[] };
+
+function classify(command: string, cwd: string, seen = new Set<string>()): Match | undefined {
+  let decision: Match | undefined;
   // Keep shell operators distinct from redirects such as 2>&1 and &>log.
   const tokens = command.replace(/\\\n/g, "").match(/(?:[^\s'"`();|&\\]+|"(?:\\.|[^"\\])*"|'[^']*'|\\.)+|&&|\|\||&>|[();|&`\n]/g) ?? [];
   let words: string[] = [];
@@ -153,20 +158,46 @@ function classify(command: string, cwd: string, seen = new Set<string>()): Decis
     if (token === '\n') comment = false;
     if (token.startsWith('#')) comment = true;
     if (comment) continue;
-    if (token === "&" && !words.at(-1)?.endsWith(">")) return 'start';
+    if (token === "&" && !words.at(-1)?.endsWith(">")) return { mode: 'start', words };
     if (/^[();|`\n]|^&&$/.test(token)) {
-      if (launch([...words])) return 'start';
-      while (words.length && (/^\w+=/.test(words[0]) || ['env', 'exec', 'command'].includes(words[0]))) words.shift();
+      while (words.length && (/^\w+=/.test(words[0]) ||
+        ['env', 'exec', 'command', 'if', 'then', 'elif', 'else', 'do', '!'].includes(words[0]))) words.shift();
+      if (launch([...words])) return { mode: 'start', words };
       if (words[0] === 'cd' && words.length > 1) cwd = resolve(cwd, words.at(-1)!);
       else if (words.length && !words.includes('--help') && !words.includes('--version')) {
-        const mode = project(words, cwd, seen);
-        if (mode === 'start') return mode;
-        decision ??= mode;
+        const shell = /^(sh|bash|zsh|fish)$/.test(basename(words[0]));
+        const flag = shell ? words.findIndex(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w)) : -1;
+        if (flag >= 0) {
+          const inner = classify(words[flag + 1] ?? '', cwd, seen);
+          if (inner?.mode === 'start') return inner;
+          decision ??= inner;
+        } else {
+          const mode = project(words, cwd, seen);
+          if (mode === 'start') return { mode, words };
+          if (mode) decision ??= { mode, words };
+        }
       }
       words = [];
     } else words.push(token.replace(/^(['"])(.*)\1$/s, "$2"));
   }
   return decision;
+}
+
+// Identify the job without echoing environment assignments, inline code or option values.
+function jobLabel(words: string[]): string {
+  const cmd = basename(words[0] ?? '');
+  if (!/^[\w.-]+$/.test(cmd)) return 'foreground job';
+  const args = words.slice(1);
+  const safe = (s: string) => /^[\w./:@-]+$/.test(s);
+  if (/^(python[\d.]*|node|tsx|deno|sh|bash|zsh|fish)$/.test(cmd)) {
+    const script = args[0] === '-u' ? args[1] : args[0];
+    if (script && safe(script) && /\.(py|[cm]?[jt]s|sh)$/.test(script)) return cmd + ' ' + script;
+  }
+  if (/^(npm|pnpm|yarn|bun|make|just)$/.test(cmd)) {
+    const target = args.slice(0, args[0] === 'run' ? 2 : 1);
+    if (target.length && target.every(a => safe(a) && !a.startsWith('-'))) return [cmd, ...target].join(' ');
+  }
+  return cmd;
 }
 
 export function unmanaged(command: string): boolean {
@@ -178,7 +209,7 @@ const name = Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$" });
 const actions = {
   wait: ["Continue a finite or uncertain job after service_run returns a decision checkpoint. Never launch it twice.",
     Type.Object({ name, terminal: Type.String({ pattern: "^t[a-zA-Z0-9]+$" }) })],
-  run: ["Run an ambiguous project command once. Auto-promote detected services and silent workers. At a checkpoint inspect intent and choose service_wait, service_promote or service_stop.",
+  run: ["Run one ambiguous foreground executable with argv, never an inline shell or compound command. Keep setup and cleanup in Bash. Auto-promote detected services and silent workers. At a checkpoint inspect intent and choose service_wait, service_promote or service_stop.",
     Type.Object({ name, argv: Type.Array(Type.String(), { minItems: 1 }), cwd: Type.Optional(Type.String()) })],
   start: ["Start a foreground service in the bottom row. Pass argv, not shell syntax. Verify readiness separately.",
     Type.Object({ name, argv: Type.Array(Type.String(), { minItems: 1 }), cwd: Type.Optional(Type.String()) })],
@@ -197,9 +228,12 @@ export default function services(pi: ExtensionAPI) {
   const cli = fileURLToPath(new URL('../bin/herdr-service', import.meta.url));
   pi.on('tool_call', (event, ctx) => {
     if (event.toolName !== 'bash' || typeof event.input.command !== 'string') return;
-    const mode = classify(event.input.command, ctx?.cwd ?? process.cwd());
-    if (mode === 'start') return { block: true, reason: 'Use service_start with foreground argv (no detach or &), or herdr-service start NAME -- COMMAND. Use service_logs and service_stop for lifecycle.' };
-    if (mode === 'run') return { block: true, reason: 'Ambiguous project command. Use service_run with a name, cwd and argv, or herdr-service run NAME -- COMMAND. Do not rerun a promoted job.' };
+    const match = classify(event.input.command, ctx?.cwd ?? process.cwd());
+    if (!match) return;
+    const tool = match.mode === 'start' ? 'service_start' : 'service_run';
+    const kind = match.mode === 'start' ? 'Service' : 'Ambiguous project command';
+    const label = jobLabel(match.words).slice(0, 120);
+    return { block: true, reason: `${kind}: ${label}. Run it separately with ${tool} using a name, cwd and foreground argv. Keep setup and cleanup in Bash. Do not pass an inline shell, compound command, detach flag or &. Never relaunch an observed job.` };
   });
   for (const [action, [description, parameters]] of Object.entries(actions)) {
     pi.registerTool({

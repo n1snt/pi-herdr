@@ -64,7 +64,7 @@ def validate(argv):
         wrappers -= {'sh', 'bash', 'zsh', 'fish'}
     if not argv or Path(argv[0]).name in wrappers or any(
             a in ('&', '&&', ';', '|', '--daemon', '--daemonize', '--detach') for a in argv):
-        raise RuntimeError('Pass a foreground executable and arguments, not a shell, wrapper or detached command.')
+        raise RuntimeError('Pass one foreground executable and its arguments, not an inline shell, wrapper or detached command. Run setup and cleanup separately in Bash.')
     if Path(argv[0]).name == 'docker' and 'run' in argv and any(re.fullmatch('-[a-zA-Z]*d[a-zA-Z]*', a) for a in argv):
         raise RuntimeError('Use foreground docker run, without -d.')
     compose(argv)

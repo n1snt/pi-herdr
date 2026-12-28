@@ -56,6 +56,10 @@ class ServicesTest(unittest.TestCase):
             call.assert_not_called()
             self.assertEqual(self.manager.ids, {'web': 't2'})
 
+    def test_inline_upgrade_wrapper_is_rejected_with_split_guidance(self):
+        with self.assertRaisesRegex(RuntimeError, 'setup and cleanup separately'):
+            service.validate(['bash', '-ec', 'echo ready; python3 scripts/example.py'])
+
     def test_deny_detached_or_shell_launch(self):
         for argv in [['docker', 'compose', 'up', '-d'], ['docker-compose', 'up', '--wait'],
                      ['docker', 'run', '-dit', 'redis'], ['sh', '-c', 'npm run dev'], ['nohup', 'app']]:

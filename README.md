@@ -7,12 +7,12 @@ Native [Herdr](https://herdr.dev) panels for [Pi](https://pi.dev), plus optional
 - **Permissions:** an optional `@gotgenes/pi-permission-system` prompt lights up the status panel. Review and answer in Pi. The mod cannot grant permission, set rules or submit terminal input.
 - **Services:** start, observe, promote, restart and stop foreground jobs without changing tabs. Disabled by default.
 
-## Install 1.0.1
+## Install 1.0.2
 
 Tested on macOS with Pi 1.12.0, Node 24, Herdr desktop 0.1.21 and hc 0.1.23. Open Herdr once first. Make sure `pi`, `herdr-app` and `hc` are on PATH. Services also need Python 3.9+ and a POSIX system.
 
 ```sh
-git clone --branch v1.0.1 --depth 1 https://github.com/n1snt/pi-herdr.git
+git clone --branch v1.0.2 --depth 1 https://github.com/n1snt/pi-herdr.git
 cd pi-herdr
 pi install "$PWD"
 node bin/setup.mjs check
@@ -38,7 +38,7 @@ Or keep your layout and use these block contents in your own copy:
 
 ## Optional service management
 
-Run `node bin/setup.mjs install --services` and reload Pi. `PI_HERDR_SERVICES=1` or `0` overrides the setting for a process. The opt-in adds a Bash workflow guard: common long-running commands are redirected to the service tools. This is a heuristic, not a sandbox. The tools require Bash and call it through Pi, preserving its permission checks. Running the CLI yourself is a normal shell command, not a Pi approval.
+Run `node bin/setup.mjs install --services` and reload Pi. `PI_HERDR_SERVICES=1` or `0` overrides the setting for a process. The opt-in adds a Bash workflow guard: common long-running commands are redirected to the service tools. The guard identifies the job in a compound command. Keep setup and cleanup in Bash and pass only the foreground executable and its arguments to the service tool, never `bash -c`. This is a heuristic, not a sandbox. The tools require Bash and call it through Pi, preserving its permission checks. Running the CLI yourself is a normal shell command, not a Pi approval.
 
 | Tool | What it does |
 | --- | --- |

@@ -56,6 +56,30 @@ test('guard blocks direct, chained, nested and background launches', () => {
   ]) assert.equal(blocked(command), true, command);
 });
 
+test('maintenance stays in Bash and redirects identify only the foreground job', () => {
+  const reason = command => guard({ toolName: 'bash', input: { command } })?.reason;
+  for (const cmd of [
+    'set -e; python3 scripts/pi-herdr.py release.tgz && node "$base/bin/setup.mjs" check',
+    'node bin/setup.mjs install --services', 'node bin/setup.mjs uninstall',
+  ]) assert.equal(reason(cmd), undefined, cmd);
+  for (const cmd of [
+    'echo ready && python3 scripts/example.py --key private-value; echo done',
+    'bash -ec "echo ready; python3 scripts/example.py"',
+    'if ! python3 scripts/example.py; then echo failed; fi',
+  ]) {
+    const message = reason(cmd);
+    assert.match(message, /python3 scripts\/example\.py/);
+    assert.match(message, /service_run/);
+    assert.match(message, /separately/);
+    assert.doesNotMatch(message, /private-value|echo ready/);
+  }
+  assert.match(reason('node bin/setup.mjs install --watch'), /service_/);
+  assert.match(reason('node bin/setup.mjs check && npm run dev'), /service_start/);
+  assert.match(reason('python3 scripts/pi-herdr.py && rq worker'), /service_start/);
+  assert.match(reason('node task.js && npm test --watch'), /service_start/);
+  assert.match(reason('bash -ec "node task.js &"'), /service_start/);
+});
+
 test('ordinary finite work and managed commands stay available', () => {
   for (const command of [
     'npm test', 'npm run build', 'vite build', 'python manage.py migrate', 'docker compose ps',
