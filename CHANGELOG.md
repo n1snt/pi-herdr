@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+Keep one-shot commands such as `pnpm --dir apps/worker exec vitest run` in Bash. Inspect the command after `exec` for servers and custom scripts instead of interpreting its `run` argument as a package script.
+
 ## 1.2.0
 
 Removed the permission presenter, display and status tracking. Pi handles permissions directly. If upgrading from 1.1.0, uninstall its links first and restore the stock permission extension instead of a custom wrapper.

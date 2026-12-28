@@ -80,6 +80,18 @@ test('maintenance stays in Bash and redirects identify only the foreground job',
   assert.match(reason('bash -ec "node task.js &"'), /service_start/);
 });
 
+test('package exec keeps the child command separate from package scripts', () => {
+  const reason = command => guard({ toolName: 'bash', input: { command } })?.reason;
+  const prefix = 'pnpm --dir apps/worker exec';
+  const focused = `${prefix} vitest run tests/catalog-page.test.ts tests/collectors/bounded.test.ts tests/collectors/cycle.test.ts tests/collectors/plan.test.ts 2>&1 | tail -35`;
+  for (const command of [focused, 'npm exec -- vitest run test.ts', 'pnpm -C web exec vitest run --coverage'])
+    assert.equal(reason(command), undefined, command);
+  for (const command of [`${prefix} vitest --watch`, `${prefix} vite`, `${focused} && pnpm dev`, `${prefix} vitest run a.ts &`])
+    assert.match(reason(command), /service_start/, command);
+  for (const command of ['pnpm --dir apps/worker run mystery', `${prefix} node custom.js`])
+    assert.match(reason(command), /service_run/, command);
+});
+
 test('ordinary finite work and managed commands stay available', () => {
   for (const command of [
     'npm test', 'npm run build', 'vite build', 'python manage.py migrate', 'docker compose ps',

@@ -70,7 +70,16 @@ function project(words: string[], cwd: string, seen: Set<string>): Decision {
   let ambiguous = true;
   let target = args[0] ?? '';
   if (/^(npm|pnpm|yarn|bun)$/.test(cmd)) {
-    const run = args.findIndex(w => w === 'run' || w === 'run-script');
+    // After `exec`, `run` belongs to the child CLI (e.g. vitest run), not
+    // the package manager. Still inspect the child for servers and scripts.
+    const run = args.findIndex(w => w === 'run' || w === 'run-script' || w === 'exec');
+    if (args[run] === 'exec') {
+      const child = args.slice(run + 1);
+      if (child[0] === '--') child.shift();
+      if (!child.length) return;
+      if (launch([...child])) return 'start';
+      return project(child, cwd, seen);
+    }
     if (run >= 0) target = args.slice(run + 1).find(w => !w.startsWith('-')) ?? '';
     if (!target || /^(install|add|ci|remove|update|ls|list|info|view|exec|init|pack|version|config)$/.test(target)) return;
     const pkg = source(join(cwd, 'package.json'));
