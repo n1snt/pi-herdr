@@ -1,0 +1,15 @@
+{
+  "id": "root", "title": "Pi Herdr", "type": "row",
+  "children": [
+    { "id": "sidebar", "type": "column", "size": { "px": 260 }, "min": 200,
+      "children": [
+        { "id": "spaces", "type": "block", "content": { "mod": "pi-herdr-agents", "props": { "part": "spaces" } } },
+        { "id": "agents", "type": "block", "content": { "mod": "pi-herdr-agents", "props": { "part": "agents" } } }
+      ] },
+    { "id": "work", "type": "column", "children": [
+        { "id": "tabs", "type": "block", "size": { "px": 44 }, "content": { "mod": "tabs" } },
+        { "id": "main", "type": "block", "content": { "tab": "active" } }
+      ] },
+    { "id": "status", "type": "block", "size": { "px": 300 }, "min": 220, "content": { "mod": "pi-herdr-status" } }
+  ]
+}

@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Manage foreground services below one Pi terminal, never the focused tab by default."""
+import argparse
+import ast
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import uuid
+import subprocess
+import sys
+import time
+
+SELF = str(Path(__file__).resolve())
+NAME = r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}'
+
+
+def call(*args, cwd=None, timeout=6):
+    result = subprocess.run(args, cwd=cwd, text=True, errors='replace', capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f'{args[0]} {args[1]} failed: {result.stderr.strip() or result.returncode}')
+    return result.stdout
+
+
+def app(command, **args):
+    cmd = ['do', command, json.dumps(args)] if args else [command]
+    result = json.loads(call('herdr-app', *cmd))
+    if 'error' in result:
+        raise RuntimeError(result['error'])
+    return result
+
+
+def info(terminal):
+    return json.loads(call('hc', 'get', terminal))
+
+
+def tab_for(owner):
+    for space in app('ls')['spaces']:
+        for tab in space['tabs']:
+            panes = {t['terminal']: t['pane'] for t in tab['terminals'] if t.get('terminal')}
+            if owner in panes and not space.get('machine'):
+                return tab['id'], panes
+    raise RuntimeError('No local Herdr pane for this agent; not starting a hidden service.')
+
+
+def compose(argv):
+    """Return the project-scoped CLI prefix for a foreground Compose up."""
+    cmd = Path(argv[0]).name
+    if cmd == 'docker-compose' or (cmd == 'docker' and argv[1:2] == ['compose']):
+        if 'up' not in argv or any(a == '--detach' or a == '--wait' or re.fullmatch('-[a-zA-Z]*d[a-zA-Z]*', a) for a in argv):
+            raise RuntimeError('Use foreground docker compose up, without --detach or --wait.')
+        return argv[:argv.index('up')]
+
+
+def validate(argv):
+    wrappers = {'sh', 'bash', 'zsh', 'fish', 'sudo', 'nohup', 'setsid', 'disown', 'env',
+                'hc', 'herdr-app', 'herdr-service', 'rm', 'git', 'kill', 'pkill', 'killall'}
+    if len(argv) > 1 and not argv[1].startswith('-') and Path(argv[1]).is_file():
+        wrappers -= {'sh', 'bash', 'zsh', 'fish'}
+    if not argv or Path(argv[0]).name in wrappers or any(
+            a in ('&', '&&', ';', '|', '--daemon', '--daemonize', '--detach') for a in argv):
+        raise RuntimeError('Pass a foreground executable and arguments, not a shell, wrapper or detached command.')
+    if Path(argv[0]).name == 'docker' and 'run' in argv and any(re.fullmatch('-[a-zA-Z]*d[a-zA-Z]*', a) for a in argv):
+        raise RuntimeError('Use foreground docker run, without -d.')
+    compose(argv)
+
+
+def document(method, **fields):
+    """Core's versioned JSON document, not the window's transient pixel geometry."""
+    request = dict(jsonrpc='2.0', id=1, method=method, params=dict(name='herdr-app', **fields))
+    raw = subprocess.run(['hc', 'connect'], input=json.dumps(request) + '\n', text=True,
+                         capture_output=True, check=True, timeout=5)
+    reply = json.loads(raw.stdout)
+    if 'error' in reply:
+        kind = reply['error'].get('data', {}).get('kind')
+        if kind == 'conflict':
+            return None
+        raise RuntimeError(f'Herdr layout API: {kind or "unsupported"}')
+    return reply['result']
+
+
+def walk(node):
+    yield node
+    for child in node.get('children', []):
+        yield from walk(child)
+
+
+def place(root, agent, existing, pane):
+    """Edit only the owner block or a known two-level service split."""
+    def terminal(node):
+        return node.get('content', {}).get('terminal')
+
+    owners = [n for n in walk(root) if terminal(n) == agent]
+    if len(owners) != 1 or owners[0].get('type') != 'block':
+        raise RuntimeError('Cannot identify the owner pane')
+    owner = owners[0]
+    if not existing:
+        # Keep the owner's position and outer sizing, even beside manual splits.
+        top = owner.copy()
+        owner.clear()
+        if 'size' in top:
+            owner['size'] = top.pop('size')
+        top['size'] = {'weight': 4}
+        pane['size'] = {'weight': 1}
+        owner.update(type='column', id='s' + uuid.uuid4().hex, children=[top, pane])
+        return
+    for node in walk(root):
+        children = node.get('children', [])
+        if node['type'] != 'column' or len(children) != 2 or children[0] is not owner:
+            continue
+        bottom = children[1]
+        row = bottom['children'] if bottom['type'] == 'row' else [bottom]
+        if len(row) != len(existing) or {terminal(n) for n in row} != set(existing):
+            break
+        if bottom['type'] != 'row':
+            bottom = children[1] = dict(type='row', id='s' + uuid.uuid4().hex, children=row)
+        owner['size'], bottom['size'] = {'weight': 4}, {'weight': 1}
+        row.append(pane)
+        for child in row:
+            child['size'] = {'weight': 1}
+        return
+    raise RuntimeError('Service row changed; refusing to rearrange other panes')
+
+
+def prepare(tab_id, agent, existing, tid, name):
+    doc = document('doc.get')
+    tabs = [t for s in doc['value']['spaces'] for t in s['tabs']]
+    tab = next((t for t in tabs if t['id'] == tab_id), None)
+    if not tab or any(n.get('content', {}).get('terminal') == tid for t in tabs for n in walk(t['root'])):
+        raise RuntimeError('Tab missing or terminal already placed')
+    pane = dict(type='block', id='p' + uuid.uuid4().hex, title=name, content={'terminal': tid})
+    place(tab['root'], agent, existing, pane)
+    return doc
+
+
+def show(tab_id, agent, existing, tid, name):
+    # Re-read on conflict. Never overwrite intervening tab edits or repeat a launch.
+    for _ in range(5):
+        doc = prepare(tab_id, agent, existing, tid, name)
+        if document('doc.set', value=doc['value'], version=doc['version']) is not None:
+            return
+        time.sleep(.06)
+    raise RuntimeError('Layout changed concurrently; no pane was added')
+
+
+def silent_worker(argv, cwd):
+    """Look for an unbounded loop in the entry point. Never run project code here."""
+    if not argv or any(a.split('=')[0] in {'--once', '--burst', '--stop-when-empty', '--max-jobs',
+                                            '--max-time', '--dry-run', '--help', '--version'} for a in argv):
+        return False
+    cmd, args = Path(argv[0]).name, argv[1:]
+    python = bool(re.fullmatch(r'python[\d.]*', cmd))
+    if python and '-m' in args:
+        args = args[args.index('-m') + 1:]
+        if not args:
+            return False
+        cmd, args = args[0], args[1:]
+    if (cmd in ('celery', 'rq') and 'worker' in args) or cmd in ('sidekiq', 'dramatiq'):
+        return True
+    if cmd == 'php' and 'artisan' in args and 'queue:work' in args:
+        return True
+    if python and '-c' in args:
+        code = next(iter(args[args.index('-c') + 1:]), '')
+    elif cmd in ('node', 'bun', 'deno', 'tsx') and any(a in ('-e', '--eval') for a in args):
+        code = next((v for k, v in zip(args, args[1:]) if k in ('-e', '--eval')), '')
+    else:
+        path = next((a for a in args if not a.startswith('-')), '') if python or cmd in (
+            'node', 'bun', 'tsx', 'bash', 'sh', 'zsh') else argv[0]
+        root = Path(cwd).resolve()
+        entry = root / path
+        try:
+            if (entry.is_symlink() or root not in entry.resolve().parents or not entry.is_file()
+                    or entry.name.startswith('.env') or entry.stat().st_size > 262144
+                    or entry.suffix not in ('.py', '.js', '.mjs', '.cjs', '.ts', '.sh')):
+                return False
+            code = entry.read_text(encoding='utf-8')
+            python = entry.suffix == '.py'
+        except (OSError, UnicodeError, RuntimeError):
+            return False
+    if python:
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, RecursionError, ValueError):
+            return False
+        # Only follow entry-point calls, not every loop in an imported utility.
+        functions = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        pending = list(tree.body)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+                test = node.test
+                if (isinstance(test.left, ast.Name) and test.left.id == '__name__'
+                        and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)
+                        and isinstance(test.comparators[0], ast.Constant)
+                        and test.comparators[0].value == '__main__'):
+                    pending.extend(node.body)
+            if isinstance(node, ast.While) and isinstance(node.test, ast.Constant) and node.test.value in (True, 1):
+                if not any(isinstance(n, (ast.Break, ast.Raise, ast.Return)) or
+                           isinstance(n, ast.Call) and getattr(n.func, 'attr', '') in ('exit', '_exit')
+                           for n in ast.walk(node)):
+                    return True
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+                call_node = node.value
+                if (isinstance(call_node.func, ast.Attribute) and call_node.func.attr == 'run'
+                        and isinstance(call_node.func.value, ast.Name) and call_node.func.value.id == 'asyncio'
+                        and call_node.args and isinstance(call_node.args[0], ast.Call)):
+                    call_node = call_node.args[0]
+                if isinstance(call_node.func, ast.Name) and call_node.func.id in functions:
+                    pending.extend(functions.pop(call_node.func.id).body)
+                if getattr(call_node.func, 'attr', '') in ('run_forever', 'serve_forever', 'start_consuming'):
+                    return True
+        return False
+    if re.search(r'\b(clearInterval|unref|break|exit|return|stop|abort)\b', code):
+        return False
+    return bool(re.search(r'(?m)^(?:(?:(?:const|let|var) \w+\s*=\s*)?setInterval\s*\('
+                          r'|while\s*\(\s*true\s*\)|for\s*\(\s*;\s*;\s*\)|while (?:true|:)\s*;?\s*do\b)', code))
+
+
+def service_signal(data):
+    """Look only at the job and its descendants, never promote on duration alone."""
+    pid = data['pid']
+    if not pid:
+        return False
+    pids = {pid}
+    children = {}
+    for line in call('ps', '-axo', 'pid=,ppid=').splitlines():
+        child, parent = map(int, line.split())
+        children.setdefault(parent, []).append(child)
+    queue = [pid]
+    while queue:
+        for child in children.get(queue.pop(), []):
+            if child not in pids:
+                pids.add(child)
+                queue.append(child)
+    if shutil.which('lsof'):
+        sockets = subprocess.run(['lsof', '-nP', '-a', '-p', ','.join(map(str, pids)),
+                                  '-iTCP', '-sTCP:LISTEN', '-Fp'], capture_output=True, timeout=4)
+        if sockets.returncode == 0 and sockets.stdout:
+            return True
+    foreground = data.get('foreground') or {}
+    if foreground.get('name') in ('nodemon', 'watchexec', 'watchman', 'fswatch'):
+        return True
+    screen = call('hc', 'read', '--lines', '10', data['address'])
+    return bool(re.search(r'(?im)^.{0,60}\b(watching (for |files?\b)|watch mode enabled|'
+                          r'listening (on|at) |serving http on |server (ready|running) (on|at) )', screen))
+
+
+class Services:
+    def __init__(self, owner, root):
+        self.owner = owner
+        self.file = root / (owner + '.json')
+        self.refresh()
+
+    def refresh(self):
+        self.tab, self.panes = tab_for(self.owner)
+        self.ids = json.loads(self.file.read_text()) if self.file.exists() else {}
+
+    def pending(self, tid):
+        return self.file.with_suffix('.' + tid + '.pending')
+
+    def get(self, name):
+        if name not in self.ids:
+            raise RuntimeError(f'Unknown service: {name}')
+        terminal = self.ids[name]
+        data = info(terminal)
+        if data['argv'][:4] != [SELF, '_run', self.owner, name] or data['address'] != terminal:
+            raise RuntimeError(f'{name}: terminal ownership changed; refusing to touch it')
+        if data['state'] == 'live' and terminal not in self.panes and not self.pending(terminal).exists():
+            raise RuntimeError(f'{name}: managed terminal moved outside this tab')
+        return data
+
+    def live(self):
+        return [tid for name, tid in self.ids.items() if tid in self.panes and self.get(name)['state'] == 'live']
+
+    def save(self):
+        tmp = self.file.with_suffix('.tmp')
+        tmp.write_text(json.dumps(self.ids))
+        tmp.replace(self.file)
+
+    def start(self, name, cwd, argv, monitor=None):
+        validate(argv)
+        if name in self.ids and self.get(name)['state'] == 'live':
+            raise RuntimeError(f'{name} already running; use logs or restart')
+        # Reject unsupported layouts or mixed manual rows before launching anything.
+        prepare(self.tab, self.owner, self.live(), 'pending-' + uuid.uuid4().hex, name)
+        command = [SELF, '_run', self.owner, name, cwd, os.environ['PATH'], *argv]
+        result = json.loads(call('hc', 'run', '--bg', '--no-notify', '--parent', self.owner,
+                                 '--cwd', cwd, '--', *command))
+        tid = result['address']
+        self.pending(tid).touch()
+        self.ids[name] = tid
+        self.save()
+        if monitor is None:
+            self.present(name, tid)
+        else:
+            self.wait(name, tid, monitor)
+
+    def wait(self, name, tid, lock):
+        if self.ids.get(name) != tid or not self.pending(tid).exists():
+            raise RuntimeError('Job stopped, replaced or already promoted; check service_list')
+        try:
+            self.observe(name, tid, lock)
+        except KeyboardInterrupt:
+            if self.ids.get(name) == tid and self.pending(tid).exists():
+                self.stop(name)
+            raise SystemExit(130)
+
+    def present(self, name, tid):
+        if tid in self.panes:
+            raise RuntimeError(f'{name} already has a pane')
+        if self.get(name)['state'] != 'live':
+            raise RuntimeError(f'{name} exited before placement; inspect logs {name}')
+        try:
+            show(self.tab, self.owner, self.live(), tid, name)
+        except Exception as error:
+            raise RuntimeError(f'{name} ({tid}) tracked without a pane: {error}; use stop {name}') from error
+        for _ in range(25):
+            self.tab, self.panes = tab_for(self.owner)
+            if tid in self.panes:
+                break
+            time.sleep(.08)
+        time.sleep(.25)
+        if info(tid)['state'] != 'live':
+            raise RuntimeError(f'{name} exited during startup; inspect logs {name}')
+        if tid not in self.panes:
+            raise RuntimeError(f'{name} ({tid}) is tracked but Herdr has not confirmed the pane')
+        self.pending(tid).unlink(missing_ok=True)
+        print(f'{name} started ({tid}); verify readiness with logs or a health check.')
+
+    def observe(self, name, tid, lock):
+        # Keep the original terminal. Allow list/stop during a long finite task.
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        job = self.get(name)['argv']
+        worker = silent_worker(job[6:], job[4])
+        deadline = time.monotonic() + self.review
+        needs_decision = False
+        self.pending(tid).write_text('observing')
+        previous = signal.signal(signal.SIGTERM, interrupt)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        try:
+            since = None
+            while self.pending(tid).exists():
+                time.sleep(.45)
+                data = info(tid)
+                if data['state'] != 'live':
+                    break
+                if not (worker or service_signal(data)):
+                    since = None
+                elif since is None:
+                    since = time.monotonic()
+                elif time.monotonic() - since >= self.confirm:
+                    break
+                if time.monotonic() >= deadline:
+                    needs_decision = True
+                    break
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.refresh()
+        if self.ids.get(name) != tid:
+            raise RuntimeError(f'{name} stopped or replaced while observing')
+        data = self.get(name)
+        if data['state'] == 'live':
+            if tid in self.panes:
+                print(f'{name} was promoted ({tid}).')
+                return
+            if needs_decision:
+                self.pending(tid).write_text('needs-decision')
+                print(f'{name} ({tid}) still running; no conclusive service signal. '
+                      'Inspect the task and source now. Do not relaunch. '
+                      f'For a worker use service_promote name={name}; for finite work use '
+                      f'service_wait name={name} terminal={tid}. Use service_stop if unwanted.')
+                return
+            self.present(name, tid)
+            return
+        self.pending(tid).unlink(missing_ok=True)
+        self.ids.pop(name)
+        self.save()
+        print(call('hc', 'read', '--lines', '500', tid)[-24000:].rstrip())
+        if data['exit_code'] != 0:
+            raise SystemExit(data['exit_code'] or 1)
+
+    def stop(self, name):
+        data = self.get(name)
+        tid = data['address']
+        if data['state'] == 'live':
+            if data['keep']:
+                raise RuntimeError('Unexpected keep mode; refusing to interrupt a replacement shell')
+            call('hc', 'keys', tid, 'ctrl+c')
+            deadline = time.monotonic() + 30
+            while info(tid)['state'] != 'finished':
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f'{name} did not stop; left its pane open')
+                time.sleep(.2)
+        # The window can drop a pane before the debounced layout document catches up.
+        # Wait for both so an immediate restart cannot resurrect the finished pane.
+        for _ in range(25):
+            self.tab, self.panes = tab_for(self.owner)
+            if tid not in self.panes:
+                doc = document('doc.get')
+                tab = next((t for s in doc['value']['spaces'] for t in s['tabs'] if t['id'] == self.tab), None)
+                if tab and all(n.get('content', {}).get('terminal') != tid for n in walk(tab['root'])):
+                    break
+            time.sleep(.08)
+        else:
+            raise RuntimeError(f'{name} finished but its pane removal is not yet confirmed')
+        self.pending(tid).unlink(missing_ok=True)
+        prefix = compose(data['argv'][6:])
+        if prefix:
+            if call(*prefix, 'ps', '--status', 'running', '-q', cwd=data['argv'][4], timeout=15).strip():
+                raise RuntimeError(f'{name}: Compose project still has running containers; inspect before cleanup')
+        self.ids.pop(name)
+        self.save()
+        print(f'{name} stopped; pane closed.')
+
+
+def main():
+    owner = os.environ.get('HC_TERMINAL_ID', '')
+    if not re.fullmatch(r't[a-zA-Z0-9]+', owner):
+        raise RuntimeError('A local Herdr terminal is required')
+    if sys.argv[1:2] == ['_run']:
+        # Disable Herdr shell recovery before exec, even for commands that fail immediately.
+        if info(owner)['argv'] != [SELF, *sys.argv[1:]]:
+            raise RuntimeError('Internal runner requires its own service pane')
+        call('hc', 'keep', owner, '--off')
+        os.chdir(sys.argv[4])
+        # GUI-created terminals don't inherit the agent's nvm/venv executable path.
+        os.environ['PATH'] = sys.argv[5]
+        validate(sys.argv[6:])
+        os.execvp(sys.argv[6], sys.argv[6:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest='action', required=True)
+    for action in ('start', 'run', 'wait', 'promote', 'stop', 'restart', 'logs', 'list'):
+        sub = subs.add_parser(action)
+        if action == 'stop':
+            group = sub.add_mutually_exclusive_group(required=True)
+            group.add_argument('name', nargs='?')
+            group.add_argument('--all', action='store_true')
+        elif action in ('start', 'run', 'wait', 'promote', 'restart', 'logs'):
+            sub.add_argument('name')
+        if action in ('start', 'run'):
+            sub.add_argument('argv', nargs=argparse.REMAINDER)
+        if action == 'wait':
+            sub.add_argument('terminal')
+        if action == 'logs':
+            sub.add_argument('--lines', type=int, default=60, choices=range(501), metavar='0-500')
+    args = parser.parse_args()
+    if getattr(args, 'name', None) and not re.fullmatch(NAME, args.name):
+        parser.error('invalid service name')
+    os.umask(0o077)
+    root = Path.home() / '.cache/pi-herdr/services'
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / (owner + '.lock')).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        services = Services(owner, root)
+        if args.action in ('run', 'wait'):
+            services.confirm = float(os.environ.get('HERDR_SERVICE_CONFIRM_SECONDS', '1'))
+            services.review = float(os.environ.get('HERDR_SERVICE_REVIEW_SECONDS', '20'))
+            if not 0 <= services.confirm <= 60 or not 1 <= services.review <= 300:
+                raise RuntimeError('Use 0–60 seconds for confirmation and 1–300 for review')
+            services.review = max(services.review, services.confirm + 1)
+        if args.action == 'start':
+            services.start(args.name, os.getcwd(), args.argv)
+        elif args.action == 'run':
+            services.start(args.name, os.getcwd(), args.argv, monitor=lock)
+        elif args.action == 'wait':
+            services.wait(args.name, args.terminal, lock)
+        elif args.action == 'promote':
+            services.present(args.name, services.get(args.name)['address'])
+        elif args.action == 'stop':
+            errors = []
+            for name in (list(services.ids) if args.all else [args.name]):
+                try:
+                    services.stop(name)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                    errors.append(f'{name}: {error}')
+            if errors:
+                raise RuntimeError('; '.join(errors))
+        elif args.action == 'restart':
+            data = services.get(args.name)
+            services.stop(args.name)
+            services.start(args.name, data['argv'][4], data['argv'][6:])
+        elif args.action == 'logs':
+            tid = services.get(args.name)['address']
+            print(call('hc', 'read', '--lines', str(args.lines), tid)[-24000:].rstrip())
+        elif args.action == 'list':
+            if not services.ids:
+                print('No managed services.')
+            for name, tid in services.ids.items():
+                state = services.get(name)['state']
+                if state == 'live' and services.pending(tid).exists():
+                    state = services.pending(tid).read_text() or 'pending'
+                print(name, tid, state)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))
