@@ -60,6 +60,9 @@ class ServicesTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'setup and cleanup separately'):
             service.validate(['bash', '-ec', 'echo ready; python3 scripts/example.py'])
 
+    def test_long_prompt_is_not_a_script_path(self):
+        service.validate(['pi', 'x' * 4096])
+
     def test_deny_detached_or_shell_launch(self):
         for argv in [['docker', 'compose', 'up', '-d'], ['docker-compose', 'up', '--wait'],
                      ['docker', 'run', '-dit', 'redis'], ['sh', '-c', 'npm run dev'], ['nohup', 'app']]:

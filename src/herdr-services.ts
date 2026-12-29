@@ -4,6 +4,25 @@ import { lstatSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, resolve } from "node:path";
 
+// A Pi tab is interactive, not a managed service. Keep unknown payloads guarded.
+function piTab(args: string[]): boolean {
+  try {
+    let argv;
+    if (args.length === 1) {
+      argv = JSON.parse(args[0])?.argv;
+    } else {
+      for (let i = 0; i < args.length; i += 2) {
+        if (!args[i].startsWith('--') || args[i + 1] === undefined) return false;
+        if (args[i] === '--argv') {
+          if (argv !== undefined) return false;
+          argv = JSON.parse(args[i + 1]);
+        }
+      }
+    }
+    return Array.isArray(argv) && typeof argv[0] === 'string' && basename(argv[0]) === 'pi';
+  } catch { return false; }
+}
+
 // Recognize common launches, not mentions in grep, echo, quoted strings or file edits.
 // This is an agent workflow guard, not an interpreter for arbitrary shell scripts.
 function launch(words: string[]): boolean {
@@ -33,7 +52,10 @@ function launch(words: string[]): boolean {
   if (cmd === "vite") return !/^(build|optimize|--help|--version|-h|-v)\b/.test(args);
   if (/^(uvicorn|gunicorn|hypercorn)$/.test(cmd)) return !/--help|--version/.test(args);
   if (/^(python[\d.]*|uv|poetry|pipenv)$/.test(cmd)) return /\b(http\.server|uvicorn|gunicorn|runserver|flask run|fastapi (dev|run))\b/.test(args) && !words.includes('-c');
-  if (cmd === 'herdr-app') return /^do (pane\.split|terminal\.start|tab\.new)\b/.test(args);
+  if (cmd === 'herdr-app' && words[0] === 'do') {
+    if (words[1] === 'tab.new') return !piTab(words.slice(2));
+    return words[1] === 'pane.split' || words[1] === 'terminal.start';
+  }
   if (cmd === 'hc') return words[0] === 'run' && (words.includes('--bg') || unmanaged(args.slice(4)));
   if (cmd === 'tail') return words.some(w => ['-f', '-F', '--follow'].includes(w));
   if (cmd === 'kubectl') return words.includes('port-forward');

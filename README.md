@@ -39,6 +39,12 @@ Or keep your layout and use these block contents in your own copy:
 
 Run `node bin/setup.mjs install --services` and reload Pi. `PI_HERDR_SERVICES=1` or `0` overrides the setting for a process. The opt-in adds a Bash workflow guard: common long-running commands are redirected to the service tools. The guard identifies the job in a compound command. Keep setup and cleanup in Bash and pass only the foreground executable and its arguments to the service tool, never `bash -c`. This is a heuristic, not a sandbox. The tools require Bash and call it through Pi, preserving its permission checks. Running the CLI yourself is a normal shell command, not a Pi approval.
 
+For a separate interactive Pi agent, use Bash directly, not a service pane:
+
+```sh
+herdr-app do tab.new --name 'Review' --folder "$PWD" --argv '["pi"]' --task 'Review the current diff. Do not edit.'
+```
+
 | Tool | What it does |
 | --- | --- |
 | `service_start` | Launch a known foreground command in a bottom pane. Verify readiness separately. |

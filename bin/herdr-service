@@ -58,10 +58,11 @@ def compose(argv):
 
 
 def validate(argv):
-    wrappers = {'sh', 'bash', 'zsh', 'fish', 'sudo', 'nohup', 'setsid', 'disown', 'env',
+    shells = {'sh', 'bash', 'zsh', 'fish'}
+    wrappers = shells | {'sudo', 'nohup', 'setsid', 'disown', 'env',
                 'hc', 'herdr-app', 'herdr-service', 'rm', 'git', 'kill', 'pkill', 'killall'}
-    if len(argv) > 1 and not argv[1].startswith('-') and Path(argv[1]).is_file():
-        wrappers -= {'sh', 'bash', 'zsh', 'fish'}
+    if len(argv) > 1 and Path(argv[0]).name in shells and not argv[1].startswith('-') and Path(argv[1]).is_file():
+        wrappers -= shells
     if not argv or Path(argv[0]).name in wrappers or any(
             a in ('&', '&&', ';', '|', '--daemon', '--daemonize', '--detach') for a in argv):
         raise RuntimeError('Pass one foreground executable and its arguments, not an inline shell, wrapper or detached command. Run setup and cleanup separately in Bash.')

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+Allow explicit Pi agent tabs through the Bash guard with either flags or a JSON payload. Keep service launches guarded and stop checking long prompts as script filenames.
+
 ## 1.2.1
 
 Keep one-shot commands such as `pnpm --dir apps/worker exec vitest run` in Bash. Inspect the command after `exec` for servers and custom scripts instead of interpreting its `run` argument as a package script.

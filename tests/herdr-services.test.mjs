@@ -56,6 +56,18 @@ test('guard blocks direct, chained, nested and background launches', () => {
   ]) assert.equal(blocked(command), true, command);
 });
 
+test('Pi tabs stay in Bash without exempting services', () => {
+  const tab = "herdr-app do tab.new";
+  const pi = tab + ` --name 'Historical backfill' --space sp1 --folder /tmp --argv '["pi"]' --task 'check; npm run dev'`;
+  assert.equal(blocked('herdr-app ls; ' + pi), undefined);
+  assert.equal(blocked(tab + ` '{"argv":["/usr/bin/pi"],"task":"check"}'`), undefined);
+  for (const cmd of [
+    tab + ` --argv '["npm","run","dev"]'`, tab + ` '{"argv":["vite"]}'`,
+    tab + ' --argv invalid', tab + ` --task '--argv' --argv '["vite"]'`,
+    pi + ' && npm run dev', pi + ' &', 'herdr-app do terminal.start',
+  ]) assert.equal(blocked(cmd), true, cmd);
+});
+
 test('maintenance stays in Bash and redirects identify only the foreground job', () => {
   const reason = command => guard({ toolName: 'bash', input: { command } })?.reason;
   for (const cmd of [
