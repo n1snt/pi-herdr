@@ -107,6 +107,40 @@ class ServicesTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'rearrange'):
             service.place(root, 't1', ['t2', 't4', 't5'], pane('t7'))
 
+    def test_tabs_before_or_after_services_share_the_top_row(self):
+        def pane(tid):
+            return dict(type='block', id=tid, content={'terminal': tid})
+        for first in (True, False):
+            root = dict(pane('t1'), size={'weight': 7})
+            if first:
+                service.tabs_layout(root, 't1', True)
+            service.place(root, 't1', [], pane('t2'))
+            if not first:
+                service.tabs_layout(root, 't1', True)
+            self.assertFalse(service.tabs_layout(root, 't1', True))
+            service.place(root, 't1', ['t2'], pane('t3'))
+            top, bottom = root['children']
+            self.assertTrue(service.is_tabs(top['children'][1], 't1'))
+            self.assertFalse(service.tabs_layout(root, 't4', False))
+            self.assertTrue(service.tabs_layout(root, 't1', False))
+            self.assertEqual(top, dict(pane('t1'), size={'weight': 4}))
+            self.assertEqual(root['size'], {'weight': 7})
+            self.assertEqual([n['id'] for n in bottom['children']], ['t2', 't3'])
+            self.assertFalse(service.tabs_layout(root, 't1', False))
+
+    def test_tabs_preserve_manual_siblings_and_retry_conflicts(self):
+        from copy import deepcopy
+        root = dict(type='row', children=[dict(type='block', content={'terminal': t}) for t in ['t1', 't2']])
+        original = deepcopy(root)
+        def doc(version):
+            return dict(version=version, value={'spaces': [{'tabs': [dict(root=deepcopy(root))]}]})
+        with patch.object(service, 'document', side_effect=[doc(1), None, doc(2), {}]) as rpc:
+            service.tabs('t1', True)
+            result = rpc.call_args.kwargs['value']['spaces'][0]['tabs'][0]['root']
+            self.assertEqual(rpc.call_args.kwargs['version'], 2)
+            self.assertTrue(service.tabs_layout(result, 't1', False))
+            self.assertEqual(result, original)
+
     def test_layout_conflict_reloads_new_version(self):
         def document(version):
             root = dict(type='block', content={'terminal': 't1'})

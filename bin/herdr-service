@@ -91,6 +91,63 @@ def walk(node):
         yield from walk(child)
 
 
+def is_tabs(node, owner):
+    content = node.get('content', {})
+    return (content.get('mod') == 'pi-herdr-tabs' and
+            content.get('props', {}).get('owner') == owner)
+
+
+def tabs_layout(root, owner, show):
+    """Wrap only this terminal. Never replace or close a terminal on cleanup."""
+    nodes = list(walk(root))
+    panels = [n for n in nodes if is_tabs(n, owner)]
+    if show:
+        if panels:
+            return False
+        target = next((n for n in nodes if n.get('content', {}).get('terminal') == owner), None)
+        if target is None:
+            return False
+        left = target.copy()
+        target.clear()
+        if 'size' in left:
+            target['size'] = left.pop('size')
+        left['size'] = {'weight': 3}
+        right = dict(type='block', id='p' + uuid.uuid4().hex, title='Subagents', size={'weight': 2},
+                     content={'mod': 'pi-herdr-tabs', 'props': {'owner': owner}})
+        target.update(type='row', id='s' + uuid.uuid4().hex, children=[left, right])
+        return True
+    for parent in nodes:
+        children = parent.get('children', [])
+        if len(children) < 2 or not any(is_tabs(n, owner) for n in children):
+            continue
+        remaining = [n for n in children if not is_tabs(n, owner)]
+        if len(remaining) == 1:
+            child = remaining[0].copy()
+            child.pop('size', None)
+            if 'size' in parent:
+                child['size'] = parent['size']
+            parent.clear()
+            parent.update(child)
+        elif remaining:
+            parent['children'] = remaining
+        else:
+            continue
+        return True
+    return False
+
+
+def tabs(owner, show):
+    for _ in range(5):
+        doc = document('doc.get')
+        roots = [t['root'] for s in doc['value']['spaces'] if not s.get('machine') for t in s['tabs']]
+        if not any(tabs_layout(root, owner, show) for root in roots):
+            return
+        if document('doc.set', value=doc['value'], version=doc['version']) is not None:
+            return
+        time.sleep(.06)
+    raise RuntimeError('Concurrent subagent pane update')
+
+
 def place(root, agent, existing, pane):
     """Edit only the owner block or a known two-level service split."""
     def terminal(node):
@@ -100,6 +157,12 @@ def place(root, agent, existing, pane):
     if len(owners) != 1 or owners[0].get('type') != 'block':
         raise RuntimeError('Cannot identify the owner pane')
     owner = owners[0]
+    # Keep the service row below both Pi and its optional inspector.
+    for node in walk(root):
+        pair = node.get('children', [])
+        if node['type'] == 'row' and len(pair) == 2 and pair[0] is owner and is_tabs(pair[1], agent):
+            owner = node
+            break
     if not existing:
         # Keep the owner's position and outer sizing, even beside manual splits.
         top = owner.copy()
@@ -430,6 +493,8 @@ def main():
     owner = os.environ.get('HC_TERMINAL_ID', '')
     if not re.fullmatch(r't[a-zA-Z0-9]+', owner):
         raise RuntimeError('A local Herdr terminal is required')
+    if sys.argv[1:] in (['_tabs', 'open'], ['_tabs', 'close']):
+        return tabs(owner, sys.argv[2] == 'open')
     if sys.argv[1:2] == ['_run']:
         # Disable Herdr shell recovery before exec, even for commands that fail immediately.
         if info(owner)['argv'] != [SELF, *sys.argv[1:]]:

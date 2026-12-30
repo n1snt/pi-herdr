@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const app = process.env.HERDR_APP_HOME || join(homedir(), '.config/herdr-app');
-const mods = ['pi-herdr-agents', 'pi-herdr-status'];
+const mods = ['pi-herdr-agents', 'pi-herdr-status', 'pi-herdr-tabs'];
 const [action, ...options] = process.argv.slice(2);
-const usage = 'Usage: pi-herdr install [--services] | check | uninstall';
+const usage = 'Usage: pi-herdr install [--services] [--tabs] | check | uninstall';
 
 function check() {
   // Herdr writes IDE support files during check. Never mutate the installed package.
@@ -29,6 +29,9 @@ function install(remove) {
   if (remove || options.includes('--services')) {
     links.push([join(root, 'bin/herdr-service'), join(homedir(), '.config/pi-herdr/services')]);
   }
+  if (remove || options.includes('--tabs')) {
+    links.push([join(root, 'mods/pi-herdr-tabs/mod.json'), join(homedir(), '.config/pi-herdr/tabs')]);
+  }
   const changes = [];
   for (const [src, dest] of links) {
     const stat = lstatSync(dest, { throwIfNoEntry: false });
@@ -47,7 +50,7 @@ function install(remove) {
 }
 
 try {
-  if (options.length && !(action === 'install' && options.length === 1 && options[0] === '--services')) throw new Error(usage);
+  if (options.length && !(action === 'install' && options.every(o => ['--services', '--tabs'].includes(o)))) throw new Error(usage);
   if (action === 'check') check();
   else if (action === 'install' || action === 'uninstall') install(action === 'uninstall');
   else if (action === '--help') console.log(usage);

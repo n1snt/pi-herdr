@@ -6,19 +6,19 @@ Native [Herdr](https://herdr.dev) panels for [Pi](https://pi.dev), plus optional
 - **Status:** input/output tokens, cache reuse, tool calls and errors, compactions, configured MCP servers and Codex quota windows when available. Follows the focused terminal. No dependency on a personal harness.
 - **Services:** start, observe, promote, restart and stop foreground jobs without changing tabs. Disabled by default.
 
-## Install 1.2.0
+## Install 1.3.0
 
 Tested on macOS with Pi 1.12.0, Node 24, Herdr desktop 0.1.21 and hc 0.1.23. Open Herdr once first. Make sure `pi`, `herdr-app` and `hc` are on PATH. Services also need Python 3.9+ and a POSIX system.
 
 ```sh
-git clone --branch v1.2.0 --depth 1 https://github.com/n1snt/pi-herdr.git
+git clone --branch v1.3.0 --depth 1 https://github.com/n1snt/pi-herdr.git
 cd pi-herdr
 pi install "$PWD"
 node bin/setup.mjs check
 node bin/setup.mjs install
 ```
 
-Keep the checkout in place. Pi loads it directly. Setup links two mods and a new `pi-herdr` layout into `~/.config/herdr-app` (or `HERDR_APP_HOME`). It refuses to replace unrelated files. No postinstall scripts or changes to your selected layout. Run `/reload` in existing Pi terminals. Switch to the supplied layout with:
+Keep the checkout in place. Pi loads it directly. Setup links three mods and a new `pi-herdr` layout into `~/.config/herdr-app` (or `HERDR_APP_HOME`). It refuses to replace unrelated files. No postinstall scripts or changes to your selected layout. Run `/reload` in existing Pi terminals. Switch to the supplied layout with:
 
 ```sh
 herdr-app do layout.switch --name pi-herdr
@@ -34,6 +34,12 @@ Or keep your layout and use these block contents in your own copy:
 ```
 
 `part: "spaces"` shows the workspace list. The panels inherit Herdr's theme. The supplied layout uses Herdr's built-in `tabs` and `workspace-chrome` assets.
+
+## Live subagent tabs
+
+Run `node bin/setup.mjs install --tabs` (combine with `--services` if desired), then reload Pi. Requires Python 3.9+, POSIX and pi-subagents with fleet status (tested with 0.91.0). Set `PI_HERDR_TABS=0` to disable for a process.
+
+The first active child opens a read-only pane on the right. Click a tab to follow its activity; switching preserves scroll position. Tabs disappear on completion. Closing the pane does not stop the children. Use short, descriptive task labels. The optional snapshot includes display labels and current activity from fleet status, never full tool arguments or transcripts. Activity is sampled, not an exhaustive log.
 
 ## Optional service management
 

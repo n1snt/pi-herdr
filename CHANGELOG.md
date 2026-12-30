@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+Add opt-in live subagent tabs beside the owning Pi terminal. Keep the service row below both panes and remove the inspector when the fleet empties.
+
 ## 1.2.2
 
 Allow explicit Pi agent tabs through the Bash guard with either flags or a JSON payload. Keep service launches guarded and stop checking long prompts as script filenames.
