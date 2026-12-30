@@ -67,6 +67,7 @@ test('Pi renders tool arguments, recorded output and assistant text without hidd
   skip: !existsSync(join(homedir(), '.pi/agent/install/current-version')),
 }, async () => {
   const pi = await renderer();
+  assert.match(pi.task('Inspect files', 80).join(''), /Inspect files/);
   const tabs = new Tabs();
   const entries = ['scout', 'worker'].map((agent, i) => ({ key: 'fleet-' + (i + 8), agent }));
   tabs.update({ at: 1, panels: entries });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0
+
+Allow a native Herdr pane header to replace terminal-drawn tabs. Render the task label with Pi’s user-message component below the header. Other layouts retain their terminal controls.
+
 ## 1.4.1
 
 Style the native viewer like Herdr's Brutalist tab bar with numbered labels, an inverted active tab, theme-colored status badges and a close button on the selected finished tab.

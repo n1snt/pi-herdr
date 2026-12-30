@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -36,6 +37,7 @@ if __name__ == '__main__':
     name = 'viewer-test-' + uuid.uuid4().hex[:10]
     cli = Path(os.environ.get('PI_HERDR_CLI', Path(__file__).resolve().parents[1] / 'bin/herdr-service'))
     cache = None
+    previous = app('status')['tab'] if '--header' in sys.argv else None
     app('do', 'tab.new', json.dumps(dict(name=name, focus=False, argv=['/bin/sleep', '60'])))
     try:
         wait(lambda: tab() and tab()['terminals'])
@@ -62,15 +64,33 @@ if __name__ == '__main__':
             subprocess.run(['hc', 'keys', viewer, 'tab'], check=True)
             wait(lambda: 'Inspect 2' in screen())
             time.sleep(5)
-            assert '01 / Scout' in screen() and '02 / Scout' in screen() and '×' in screen()
-            subprocess.run(['hc', 'keys', viewer, 'x'], check=True)
-            wait(lambda: 'Inspect 1' in screen() and '02 / Scout' not in screen())
+            header = cache.with_name('header-' + viewer + '.json')
+            def state():
+                return json.loads(header.read_text())
+            def command(action, key=None):
+                path = header.with_suffix('.json.action')
+                wait(lambda: not path.exists())
+                path.write_text(json.dumps(dict(action=action, key=key, session=name)))
+                wait(lambda: not path.exists())
+            assert state()['selected'] == 'fleet-2' and len(state()['items']) == 2
+            if previous:
+                app('do', 'tab.select', json.dumps({'id': tab()['id']}))
+            else:
+                command('attach')
+            wait(lambda: '02 / Scout' not in screen() and 'test-output' in screen())
+            assert not app('status')['errors']
+            command('select', 'fleet-1')
+            wait(lambda: 'Inspect 1' in screen())
+            command('close', 'fleet-1')
+            wait(lambda: 'Inspect 2' in screen() and len(state()['items']) == 1)
             cache.unlink()
-            wait(lambda: len(tab()['terminals']) == 1)
+            wait(lambda: len(tab()['terminals']) == 1 and not header.exists())
             print('Native tools, messages, retained tabs, switching, dismissal and teardown passed')
     finally:
         if cache and cache.exists() and json.loads(cache.read_text()).get('viewer', {}).get('session') == name:
             cache.unlink()
         current = tab()
+        if previous and current and current['active']:
+            app('do', 'tab.select', json.dumps({'id': previous}))
         if current:
             app('do', 'tab.close', json.dumps(dict(id=current['id'], confirmed=True)))

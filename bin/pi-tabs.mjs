@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only terminal. Use Pi's renderers, never create an agent session or execute a tool.
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,8 @@ export async function renderer(dir = agentDir) {
   sdk.initTheme(settings.theme, false);
   const ui = { requestRender() {} };
   const options = { showImages: false, outputPad: settings.outputPad ?? 1 };
-  return { ...tui, render(messages, width, expanded, cwd) {
+  const task = (label, width) => new sdk.UserMessageComponent(label, undefined, options.outputPad).render(width).map(safeLine);
+  return { ...tui, task, render(messages, width, expanded, cwd) {
     const components = [], calls = new Map();
     for (const m of messages) {
       if (!Array.isArray(m?.content)) continue;
@@ -138,6 +139,46 @@ export function tabBar(tabs, width, pi) {
   return { bar, hits };
 }
 
+// A Herdr pane header can take over the tab strip. Only send display metadata,
+// never terminal content, session paths or tool arguments. Keep the terminal
+// strip until a header actually attaches (other layouts need the fallback).
+export function paneHeader(file, tabs, session, redraw) {
+  const command = file + '.action';
+  let previous, attached = false;
+  function publish() {
+    const state = JSON.stringify({ session, selected: tabs.selected,
+      items: [...tabs.items].map(([key, { entry, ended, failed }]) => ({
+        key, agent: entry.agent, label: entry.label,
+        status: failed ? 'blocked' : ended ? 'done' : 'working',
+      })) });
+    if (previous !== state) {
+      writeFileSync(file + '.tmp', state, { mode: 0o600 });
+      renameSync(file + '.tmp', file);
+      previous = state;
+    }
+    return attached;
+  }
+  rmSync(command, { force: true });
+  watchFile(command, { interval: 65, persistent: false }, stat => {
+    if (!stat.size || stat.size > 1024) return;
+    let request;
+    try { request = json(command); } catch { return; }
+    rmSync(command, { force: true });
+    if (request?.session !== session) return;
+    const { action, key } = request;
+    if (action === 'attach') attached = true;
+    else if (action === 'select' && tabs.items.has(key)) tabs.selected = key;
+    else if (action === 'close') tabs.close(key);
+    else return;
+    redraw();
+  });
+  process.on('exit', () => {
+    rmSync(file, { force: true });
+    rmSync(command, { force: true });
+  });
+  return publish;
+}
+
 async function main(owner) {
   if (!/^t[a-zA-Z0-9]+$/.test(owner) || !process.stdin.isTTY) return;
   const path = join(homedir(), '.cache/pi-herdr', `${owner}.json`);
@@ -157,19 +198,26 @@ async function main(owner) {
   const out = process.stdout, input = process.stdin;
   let hits = [], height = 1, total = 0, lastFrame;
   const reset = '\x1b[0m';
+  const tid = process.env.HC_TERMINAL_ID;
+  const publish = /^t[a-zA-Z0-9]+$/.test(tid)
+    ? paneHeader(join(homedir(), '.cache/pi-herdr', `header-${tid}.json`), tabs, initial.viewer.session, draw)
+    : () => false;
   function draw() {
     const tab = tabs.items.get(tabs.selected);
-    if (!tab) return;
+    if (!tab) return process.exit(0);
     const width = Math.max(10, out.columns || 80);
     const clip = s => pi.truncateToWidth(safeLine(s), width);
-    const strip = tabBar(tabs, width, pi);
-    hits = strip.hits;
+    const strip = publish() ? null : tabBar(tabs, width, pi);
+    hits = strip?.hits ?? [];
     const e = tab.entry;
     const seconds = Math.max(0, Math.floor(((tab.ended || Date.now()) - e.startedAt) / 1000));
     const status = tab.failed ? 'FAILED' : tab.ended ? 'DONE' : 'LIVE';
-    const lines = [clip(strip.bar), clip(`\x1b[1;96m ${e.label || e.agent}`),
-      clip(`\x1b[90m ${status} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} · ${e.tokens || 0} tokens · ${e.stats?.toolCount || 0} tools`)];
-    height = Math.max(1, (out.rows || 24) - lines.length - 1);
+    const summary = `${status} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} · ${e.tokens || 0} tokens · ${e.stats?.toolCount || 0} tools`;
+    const lines = strip
+      ? [clip(strip.bar), clip(`\x1b[1;96m ${e.label || e.agent}`), clip(`\x1b[90m ${summary}`)]
+      : pi.task(e.label || e.agent, width).slice(0, Math.max(1, (out.rows || 24) - 3)).map(clip);
+    const headerRows = lines.length;
+    height = Math.max(1, (out.rows || 24) - headerRows - 1);
     let body;
     try {
       const size = statSync(tab.file).size;
@@ -184,8 +232,9 @@ async function main(owner) {
     total = body.length;
     const start = Math.min(tab.offset ?? Infinity, Math.max(0, total - height));
     lines.push(...body.slice(start, start + height).map(clip));
-    while (lines.length < height + 3) lines.push('');
-    lines.push(clip(`\x1b[90m Tab switch · Ctrl+O ${tab.expanded ? 'collapse' : 'expand'} · x close done · q close`));
+    while (lines.length < height + headerRows) lines.push('');
+    const hint = `Ctrl+O ${tab.expanded ? 'collapse' : 'expand'}`;
+    lines.push(clip(strip ? `\x1b[90m Tab switch · ${hint} · x close done · q close` : `\x1b[90m ${summary} · ${hint}`));
     const frame = lines.map((line, i) => `\x1b[${i + 1};1H${reset}\x1b[K${line}${reset}`).join('');
     if (lastFrame !== frame) out.write(frame);
     lastFrame = frame;
