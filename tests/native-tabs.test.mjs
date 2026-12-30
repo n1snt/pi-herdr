@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'nod
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { Tabs, renderer, readMessages, safeLine } from '../bin/pi-tabs.mjs';
+import { Tabs, tabBar, renderer, readMessages, safeLine } from '../bin/pi-tabs.mjs';
 import { summarize } from '../src/child-activity.ts';
 
 function temporary(t) {
@@ -67,6 +67,19 @@ test('Pi renders tool arguments, recorded output and assistant text without hidd
   skip: !existsSync(join(homedir(), '.pi/agent/install/current-version')),
 }, async () => {
   const pi = await renderer();
+  const tabs = new Tabs();
+  const entries = ['scout', 'worker'].map((agent, i) => ({ key: 'fleet-' + (i + 8), agent }));
+  tabs.update({ at: 1, panels: entries });
+  tabs.update({ at: 2, panels: [entries[1]] });
+  const { bar, hits } = tabBar(tabs, 80, pi);
+  const plain = pi.stripTerminalSequences(bar);
+  assert.match(plain, /01 \/ Scout +DONE +×/);
+  assert.match(plain, /02 \/ Worker +WORKING/);
+  assert.equal(plain[hits[0].end - 2], '×');
+  assert.equal(plain[hits[1].start - 1], '│');
+  assert.deepEqual(hits.map(h => h.canClose), [true, false]);
+  tabs.selected = entries[1].key;
+  assert.deepEqual(tabBar(tabs, 30, pi).hits.map(h => h.key), [tabs.selected]);
   const messages = [
     { role: 'assistant', content: [{ type: 'toolCall', name: 'bash', arguments: { command: 'echo hello' }, id: 'a' }] },
     { role: 'toolResult', toolName: 'bash', toolCallId: 'a', content: [{ type: 'text', text: 'recorded not executed' }], durationMs: 100 },

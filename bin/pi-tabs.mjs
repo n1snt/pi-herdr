@@ -103,6 +103,41 @@ export class Tabs {
   }
 }
 
+// Use Herdr's terminal foreground, background and ANSI palette so the tab strip
+// follows the window theme. Reset reverse video before painting each status chip.
+export function tabBar(tabs, width, pi) {
+  const reset = '\x1b[0m';
+  const cells = [...tabs.items].map(([key, tab], i) => {
+    const selected = key === tabs.selected;
+    const ink = selected ? '\x1b[7;1m' : '\x1b[39;49m';
+    const edge = selected ? '' : '\x1b[90m│' + reset;
+    const [status, color] = tab.failed ? ['FAILED', 101] : tab.ended ? ['DONE', 104] : ['WORKING', 102];
+    const badge = '\x1b[1;30;' + color + 'm ' + status + ' ' + reset;
+    const name = safeLine(tab.entry.agent).replace(/\x1b\[[0-9;:]*m/g, '');
+    const title = name.charAt(0).toUpperCase() + name.slice(1);
+    const number = String(i + 1).padStart(2, '0');
+    const close = selected && tab.ended ? ' × ' : ' ';
+    const prefix = width < 54 ? ' ' : ' >_ ';
+    const label = pi.truncateToWidth(number + ' / ' + title, Math.max(2, Math.min(20, width - prefix.length - status.length - close.length - 5)));
+    const text = edge + ink + prefix + label + ' ' + reset + badge + ink + close + reset + edge;
+    return { key, text, size: pi.visibleWidth(text), canClose: selected && !!tab.ended };
+  });
+  if (!cells.length) return { bar: '', hits: [] };
+  const selected = cells.findIndex(c => c.key === tabs.selected);
+  let first = selected, used = cells[selected].size;
+  while (first > 0 && used + 1 + cells[first - 1].size <= width) used += 1 + cells[--first].size;
+  const hits = [];
+  let bar = '', x = 0;
+  for (const cell of cells.slice(first)) {
+    if (x && x + 1 + cell.size > width) break;
+    if (x) { bar += ' '; x++; }
+    bar += cell.text;
+    hits.push({ key: cell.key, start: x + 1, end: x + cell.size, canClose: cell.canClose });
+    x += cell.size;
+  }
+  return { bar, hits };
+}
+
 async function main(owner) {
   if (!/^t[a-zA-Z0-9]+$/.test(owner) || !process.stdin.isTTY) return;
   const path = join(homedir(), '.cache/pi-herdr', `${owner}.json`);
@@ -120,35 +155,19 @@ async function main(owner) {
   }, 5000).unref();
   const pi = await renderer();
   const out = process.stdout, input = process.stdin;
-  let hits = [], first = 0, height = 1, total = 0, lastFrame;
+  let hits = [], height = 1, total = 0, lastFrame;
   const reset = '\x1b[0m';
   function draw() {
     const tab = tabs.items.get(tabs.selected);
     if (!tab) return;
     const width = Math.max(10, out.columns || 80);
     const clip = s => pi.truncateToWidth(safeLine(s), width);
-    const keys = [...tabs.items.keys()];
-    const labels = keys.map(key => {
-      const { entry, ended, failed } = tabs.items.get(key);
-      return ` ${failed ? '✗' : ended ? '✓' : '●'} ${entry.agent.toUpperCase()} ${key.replace(/^fleet-/, '')}${ended ? ' ×' : ''} `;
-    });
-    const index = keys.indexOf(tabs.selected);
-    first = Math.min(first, index);
-    while (first < index && pi.visibleWidth(labels.slice(first, index + 1).join('')) > width) first++;
-    hits = [];
-    let bar = '', x = 0;
-    for (let i = first; i < keys.length; i++) {
-      const size = pi.visibleWidth(labels[i]);
-      if (x && x + size > width) break;
-      const color = i === index ? '\x1b[7;1m' : tabs.items.get(keys[i]).ended ? '\x1b[90m' : '\x1b[96m';
-      bar += color + labels[i] + reset;
-      hits.push({ key: keys[i], start: x + 1, end: x + size });
-      x += size;
-    }
+    const strip = tabBar(tabs, width, pi);
+    hits = strip.hits;
     const e = tab.entry;
     const seconds = Math.max(0, Math.floor(((tab.ended || Date.now()) - e.startedAt) / 1000));
     const status = tab.failed ? 'FAILED' : tab.ended ? 'DONE' : 'LIVE';
-    const lines = [clip(bar), clip(`\x1b[1;96m ${e.label || e.agent}`),
+    const lines = [clip(strip.bar), clip(`\x1b[1;96m ${e.label || e.agent}`),
       clip(`\x1b[90m ${status} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} · ${e.tokens || 0} tokens · ${e.stats?.toolCount || 0} tools`)];
     height = Math.max(1, (out.rows || 24) - lines.length - 1);
     let body;
@@ -196,7 +215,7 @@ async function main(owner) {
       if (button !== '0' || row !== '1') continue;
       const hit = hits.find(h => +col >= h.start && +col <= h.end);
       if (!hit) continue;
-      if (+col >= hit.end - 1 && tabs.items.get(hit.key)?.ended) tabs.close(hit.key);
+      if (hit.canClose && +col >= hit.end - 1) tabs.close(hit.key);
       else tabs.selected = hit.key;
     }
     if (!tabs.items.size) process.exit(0);

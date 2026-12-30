@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+Style the native viewer like Herdr's Brutalist tab bar with numbered labels, an inverted active tab, theme-colored status badges and a close button on the selected finished tab.
+
 ## 1.4.0
 
 Add an opt-in read-only Pi terminal viewer with native tool and assistant rendering, clickable tabs, scrollback, Ctrl+O expansion, and manual dismissal of completed tabs.
