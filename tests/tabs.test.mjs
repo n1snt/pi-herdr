@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import subagents from '../src/herdr-subagents.ts';
+import { backgroundActivity } from '../src/child-activity.ts';
 import { runInNewContext } from 'node:vm';
 
 test('clicking a child keeps its scroll handle across updates and falls back on completion', () => {
@@ -32,11 +33,44 @@ test('clicking a child keeps its scroll handle across updates and falls back on 
   view.update(entries); view.update(entries);
   assert.equal(view.selected, 'fleet-2');
   assert.equal(view.tabs.get(view.selected).scroll, scroll);
-  assert.equal(view.tabs.get(view.selected).history.length, 1);
+  const history = view.tabs.get(view.selected).history;
+  assert.equal(history.filter(row => row.text === 'read').length, 1);
+  entries[1].activity = undefined;
+  entries[1].stats = { toolCount: 2, tools: [{ name: 'grep', at: 1000 }, { name: 'grep', at: 2000 }] };
+  view.update(entries); view.update(entries);
+  assert.equal(history.filter(row => row.text.includes('grep')).length, 2);
   view.update([entries[2]]);
   assert.equal(view.selected, 'fleet-3');
   view.update([]);
   assert.equal(view.tabs.size, 0);
+});
+
+test('a background child with no current activity still exposes completed tools, not arguments', t => {
+  const home = mkdtempSync(join(tmpdir(), 'herdr-progress-'));
+  const old = process.env.PI_SUBAGENTS_TEMP_ROOT;
+  process.env.PI_SUBAGENTS_TEMP_ROOT = home;
+  t.after(() => {
+    if (old === undefined) delete process.env.PI_SUBAGENTS_TEMP_ROOT;
+    else process.env.PI_SUBAGENTS_TEMP_ROOT = old;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const dir = join(home, 'async-subagent-runs', id);
+  mkdirSync(dir, { recursive: true });
+  const agent = 'scout';
+  const step = { id: 'step:0', agent, state: 'running', activity: { toolCount: 17 } };
+  const runs = [{ id, startedAt: 10, children: [step] }];
+  const entry = { agent, startedAt: 10 };
+  const stats = () => backgroundActivity(entry, runs, [entry]);
+  assert.equal(stats().toolCount, 17);
+  writeFileSync(join(dir, 'status.json'), JSON.stringify({ runId: id, steps: [{
+    agent, toolCount: 18, turnCount: 9, recentOutput: ['private'],
+    recentTools: [{ tool: 'read', args: 'private', endMs: 100 }, { tool: 'grep', args: 'private', endMs: 120 }],
+  }] }));
+  assert.deepEqual(stats().tools, [{ name: 'read', at: 100 }, { name: 'grep', at: 120 }]);
+  assert.equal(stats().toolCount, 18);
+  assert.doesNotMatch(JSON.stringify(stats()), /private/);
+  assert.equal(backgroundActivity(entry, runs, [entry, entry]), undefined);
 });
 
 test('opt-in tabs publish only live display data and serialize open/close', async t => {
@@ -86,7 +120,11 @@ print(json.dumps({'result': {'value': json.loads(path.read_text()), 'version': 1
   try {
     hooks.session_start({}, { mode: 'tui' });
     hooks.tool_execution_start({ toolName: 'subagent', toolCallId: 'a', args: { agent: 'scout', label: 'Inspect files' } });
+    hooks.tool_execution_update({ toolName: 'subagent', toolCallId: 'a', partialResult: { details: {
+      progress: [{ agent: 'scout', recentTools: [{ tool: 'find', args: 'private' }], toolCount: 1 }],
+    } } });
     await until(() => root().type === 'row');
+    assert.equal(JSON.parse(readFileSync(snapshot)).panels[0].stats.tools[0].name, 'find');
     const row = root();
     assert.equal(row.children[1].content.mod, 'pi-herdr-tabs');
     assert.doesNotMatch(readFileSync(snapshot, 'utf8'), /private/);

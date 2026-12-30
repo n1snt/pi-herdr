@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
+import { backgroundActivity, summarize, type Run, type Progress } from './child-activity.ts';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -7,11 +8,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 type Row = { agent: string; startedAt: number; status: "working" | "idle" | "blocked" | "done"; endedAt?: number };
-type Step = { agent?: string; startedAt?: number; endedAt?: number; state: string };
 type Entry = { key: string; agent: string; startedAt: number; role?: string; activity?: string; tokens?: { total?: number } };
 type Status = {
   fleet?: { entries: Entry[] };
-  asyncSnapshot?: { runs: { startedAt?: number; children?: Step[] }[] };
+  asyncSnapshot?: { runs: Run[] };
 };
 
 // The public fleet includes both foreground controls and background jobs. Never
@@ -86,7 +86,8 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     refresh();
   });
 
-  function publish(rows: Row[], entries: Entry[] = []) {
+  const foreground = new Map<string, { agent?: string; stats: ReturnType<typeof summarize> }[]>();
+  function publish(rows: Row[], entries: Entry[] = [], runs: Run[] = []) {
     const panels = tabs ? entries.filter(e => typeof e.key === 'string').map(e => {
       let label = e.role || labels.get(e.key);
       if (!label && !labels.has(e.key)) {
@@ -94,7 +95,10 @@ export default function herdrSubagents(pi: ExtensionAPI) {
         const fresh = entries.filter(t => t.agent === e.agent && !labels.has(t.key));
         if (matches.length === 1 && fresh.length === 1) label = matches[0].label || undefined;
       }
-      return { key: e.key, agent: e.agent, startedAt: e.startedAt, label,
+      const updates = [...foreground.values()].flat().filter(p => p.agent === e.agent);
+      const stats = backgroundActivity(e, runs, entries) ??
+        (updates.length === 1 && entries.filter(p => p.agent === e.agent).length === 1 ? updates[0].stats : undefined);
+      return { key: e.key, agent: e.agent, startedAt: e.startedAt, label, stats,
         activity: e.activity, tokens: e.tokens?.total };
     }) : undefined;
     labels = new Map(panels?.map(p => [p.key, p.label]));
@@ -136,7 +140,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     function complete(data?: Status) {
       cancel?.();
       finished = finished.filter(row => Date.now() - row.endedAt! < 10000);
-      if (data?.fleet) publish(project(data, finished), data.fleet.entries);
+      if (data?.fleet) publish(project(data, finished), data.fleet.entries, data.asyncSnapshot?.runs);
       if (dirty) refresh();
       // Heartbeat only while displaying rows. A crashed Pi expires in Herdr.
       else if (published) heartbeat = setTimeout(request, visible ? 1000 : 3000);
@@ -154,9 +158,14 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     pi.events.on(`subagent:${event}`, refresh);
   }
   pi.on("tool_execution_update", event => {
-    if (event.toolName === "subagent" || event.toolName === "subagent_workflow") refresh();
+    if (!active || !['subagent', 'subagent_workflow'].includes(event.toolName)) return;
+    const progress = event.partialResult?.details?.progress;
+    if (tabs && Array.isArray(progress)) foreground.set(event.toolCallId, progress.filter(Boolean)
+      .map((p: Progress) => ({ agent: p.agent, stats: summarize(p) })));
+    refresh();
   });
   pi.on("tool_execution_end", event => {
+    foreground.delete(event.toolCallId);
     if (event.toolName === "subagent_workflow") refresh();
     if (!active || event.toolName !== "subagent") return;
     launches.delete(event.toolCallId);
@@ -175,6 +184,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     timer = undefined;
     cancel?.();
     finished = [];
+    foreground.clear();
     launches.clear();
     if (published || visible !== undefined) publish([]);
     return placement;

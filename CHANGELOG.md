@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+Show recently completed tools and counts even when no call is active at poll time. Keep arguments and tool output out of panel snapshots.
+
 ## 1.3.0
 
 Add opt-in live subagent tabs beside the owning Pi terminal. Keep the service row below both panes and remove the inspector when the fleet empties.
