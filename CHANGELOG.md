@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+Open the subagent pane at 28.5% of the owning split. Existing panes keep their width.
+
 ## 1.5.0
 
 Allow a native Herdr pane header to replace terminal-drawn tabs. Render the task label with Pi’s user-message component below the header. Other layouts retain their terminal controls.

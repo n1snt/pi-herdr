@@ -121,6 +121,7 @@ class ServicesTest(unittest.TestCase):
             service.place(root, 't1', ['t2'], pane('t3'))
             top, bottom = root['children']
             self.assertTrue(service.is_tabs(top['children'][1], 't1'))
+            self.assertEqual([child['size']['weight'] for child in top['children']], [71.5, 28.5])
             self.assertFalse(service.tabs_layout(root, 't4', False))
             self.assertTrue(service.tabs_layout(root, 't1', False))
             self.assertEqual(top, dict(pane('t1'), size={'weight': 4}))

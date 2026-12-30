@@ -112,8 +112,8 @@ def tabs_layout(root, owner, show, viewer=None):
         target.clear()
         if 'size' in left:
             target['size'] = left.pop('size')
-        left['size'] = {'weight': 3}
-        right = dict(type='block', id='p' + uuid.uuid4().hex, title='Subagents', size={'weight': 2},
+        left['size'] = {'weight': 71.5}
+        right = dict(type='block', id='p' + uuid.uuid4().hex, title='Subagents', size={'weight': 28.5},
                      content={'mod': 'pi-herdr-tabs', 'props': {'owner': owner}})
         if viewer:
             right.update(id='pviewer' + owner, content={'terminal': viewer})
