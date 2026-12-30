@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+Add an opt-in read-only Pi terminal viewer with native tool and assistant rendering, clickable tabs, scrollback, Ctrl+O expansion, and manual dismissal of completed tabs.
+
 ## 1.3.1
 
 Show recently completed tools and counts even when no call is active at poll time. Keep arguments and tool output out of panel snapshots.

@@ -6,12 +6,12 @@ Native [Herdr](https://herdr.dev) panels for [Pi](https://pi.dev), plus optional
 - **Status:** input/output tokens, cache reuse, tool calls and errors, compactions, configured MCP servers and Codex quota windows when available. Follows the focused terminal. No dependency on a personal harness.
 - **Services:** start, observe, promote, restart and stop foreground jobs without changing tabs. Disabled by default.
 
-## Install 1.3.1
+## Install 1.4.0
 
 Tested on macOS with Pi 1.12.0, Node 24, Herdr desktop 0.1.21 and hc 0.1.23. Open Herdr once first. Make sure `pi`, `herdr-app` and `hc` are on PATH. Services also need Python 3.9+ and a POSIX system.
 
 ```sh
-git clone --branch v1.3.1 --depth 1 https://github.com/n1snt/pi-herdr.git
+git clone --branch v1.4.0 --depth 1 https://github.com/n1snt/pi-herdr.git
 cd pi-herdr
 pi install "$PWD"
 node bin/setup.mjs check
@@ -35,7 +35,15 @@ Or keep your layout and use these block contents in your own copy:
 
 `part: "spaces"` shows the workspace list. The panels inherit Herdr's theme. The supplied layout uses Herdr's built-in `tabs` and `workspace-chrome` assets.
 
-## Live subagent tabs
+## Native Pi subagent viewer
+
+Run `node bin/setup.mjs install --native-tabs` (optionally add `--services`) and reload Pi. Requires the local Pi native installation under `~/.pi/agent/install` (tested on 1.12.0), Node, Python 3.9+, POSIX and pi-subagents 0.91.0. Set `PI_HERDR_TABS=0` to disable for a process.
+
+A read-only terminal beside Pi uses Pi's own assistant and tool components and configured theme. Click tabs or press Left/Right or Tab/Shift+Tab. Scroll with the wheel, Up/Down or Page Up/Down; Ctrl+O expands/collapses tools. Completed tabs stay until you click × or press x. Press q to close the viewer. Closing it never stops a child. History lives in that viewer, not across reloads.
+
+Native mode adds the session file path, cwd and owner identity to the private snapshot. The viewer reads the selected child's recent local session records (up to 2 MiB / 250 lines) directly. It displays assistant text, tool calls and results, which can contain sensitive data. It does not run tools, load custom extension renderers, or display system instructions or hidden reasoning. Until the child writes its session it uses the activity summary. The terminal may retain visible output.
+
+## Lightweight subagent tabs
 
 Run `node bin/setup.mjs install --tabs` (combine with `--services` if desired), then reload Pi. Requires Python 3.9+, POSIX and pi-subagents with fleet status (tested with 0.91.0). Set `PI_HERDR_TABS=0` to disable for a process.
 

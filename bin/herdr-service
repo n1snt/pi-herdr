@@ -93,11 +93,12 @@ def walk(node):
 
 def is_tabs(node, owner):
     content = node.get('content', {})
-    return (content.get('mod') == 'pi-herdr-tabs' and
-            content.get('props', {}).get('owner') == owner)
+    return ((content.get('mod') == 'pi-herdr-tabs' and
+             content.get('props', {}).get('owner') == owner) or
+            (bool(content.get('terminal')) and node.get('id') == 'pviewer' + owner))
 
 
-def tabs_layout(root, owner, show):
+def tabs_layout(root, owner, show, viewer=None):
     """Wrap only this terminal. Never replace or close a terminal on cleanup."""
     nodes = list(walk(root))
     panels = [n for n in nodes if is_tabs(n, owner)]
@@ -114,8 +115,12 @@ def tabs_layout(root, owner, show):
         left['size'] = {'weight': 3}
         right = dict(type='block', id='p' + uuid.uuid4().hex, title='Subagents', size={'weight': 2},
                      content={'mod': 'pi-herdr-tabs', 'props': {'owner': owner}})
+        if viewer:
+            right.update(id='pviewer' + owner, content={'terminal': viewer})
         target.update(type='row', id='s' + uuid.uuid4().hex, children=[left, right])
         return True
+    if any(n['content'].get('terminal') for n in panels):
+        return False  # Native viewers exit with their owner; never detach a terminal.
     for parent in nodes:
         children = parent.get('children', [])
         if len(children) < 2 or not any(is_tabs(n, owner) for n in children):
@@ -136,11 +141,22 @@ def tabs_layout(root, owner, show):
     return False
 
 
-def tabs(owner, show):
+def tabs(owner, show, native=False):
+    viewer = None
     for _ in range(5):
         doc = document('doc.get')
         roots = [t['root'] for s in doc['value']['spaces'] if not s.get('machine') for t in s['tabs']]
-        if not any(tabs_layout(root, owner, show) for root in roots):
+        if native and not viewer:
+            nodes = [n for root in roots for n in walk(root)]
+            if any(is_tabs(n, owner) for n in nodes) or not any(
+                    n.get('content', {}).get('terminal') == owner for n in nodes):
+                return
+            # A read-only terminal UI, not another Pi session. It checks that it
+            # was placed and exits if placement failed or the owner goes away.
+            script = str(Path(SELF).with_name('pi-tabs.mjs'))
+            viewer = json.loads(call('hc', 'run', '--bg', '--rm', '--no-notify', '--parent', owner,
+                                     '--cwd', str(Path.home()), '--', shutil.which('node'), script, owner))['address']
+        if not any(tabs_layout(root, owner, show, viewer) for root in roots):
             return
         if document('doc.set', value=doc['value'], version=doc['version']) is not None:
             return
@@ -493,8 +509,8 @@ def main():
     owner = os.environ.get('HC_TERMINAL_ID', '')
     if not re.fullmatch(r't[a-zA-Z0-9]+', owner):
         raise RuntimeError('A local Herdr terminal is required')
-    if sys.argv[1:] in (['_tabs', 'open'], ['_tabs', 'close']):
-        return tabs(owner, sys.argv[2] == 'open')
+    if sys.argv[1:] in (['_tabs', 'open'], ['_tabs', 'close'], ['_tabs', 'native']):
+        return tabs(owner, sys.argv[2] != 'close', sys.argv[2] == 'native')
     if sys.argv[1:2] == ['_run']:
         # Disable Herdr shell recovery before exec, even for commands that fail immediately.
         if info(owner)['argv'] != [SELF, *sys.argv[1:]]:

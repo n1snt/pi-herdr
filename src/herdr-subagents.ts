@@ -51,16 +51,18 @@ export default function herdrSubagents(pi: ExtensionAPI) {
   const dir = join(homedir(), ".cache", "pi-herdr");
   const path = join(dir, `${id}.json`);
   const tabs = process.env.PI_HERDR_TABS !== '0' && existsSync(join(homedir(), '.config/pi-herdr/tabs'));
+  const native = tabs && existsSync(join(homedir(), '.config/pi-herdr/native-tabs'));
+  const viewer = native ? { pid: process.pid, session: randomUUID(), cwd: process.cwd() } : undefined;
   const helper = fileURLToPath(new URL('../bin/herdr-service', import.meta.url));
   let visible: boolean | undefined;
   let placement = Promise.resolve();
   // Serialize transitions, including shutdown during an in-flight open. No polling of the layout.
-  function show(open: boolean) {
-    if (!tabs || open === visible) return;
+  function show(open: boolean, added = false) {
+    if (!tabs || (native && !open) || (open === visible && !(native && added))) return;
     visible = open;
     placement = placement.then(() => new Promise<void>(resolve => {
       if (visible !== open) return resolve();
-      execFile(helper, ['_tabs', open ? 'open' : 'close'], { timeout: 4000 }, error => {
+      execFile(helper, ['_tabs', native ? 'native' : open ? 'open' : 'close'], { timeout: 4000 }, error => {
         if (error && visible === open) visible = undefined;
         resolve();
       });
@@ -96,25 +98,26 @@ export default function herdrSubagents(pi: ExtensionAPI) {
         if (matches.length === 1 && fresh.length === 1) label = matches[0].label || undefined;
       }
       const updates = [...foreground.values()].flat().filter(p => p.agent === e.agent);
-      const stats = backgroundActivity(e, runs, entries) ??
+      const stats = backgroundActivity(e, runs, entries, native) ??
         (updates.length === 1 && entries.filter(p => p.agent === e.agent).length === 1 ? updates[0].stats : undefined);
       return { key: e.key, agent: e.agent, startedAt: e.startedAt, label, stats,
         activity: e.activity, tokens: e.tokens?.total };
     }) : undefined;
+    const added = panels?.some(p => !labels.has(p.key));
     labels = new Map(panels?.map(p => [p.key, p.label]));
     if (!panels?.length) show(false);
     const tmp = `${path}.${process.pid}.tmp`;
     try {
-      if (!rows.length) {
+      if (!rows.length && !(native && active && published)) {
         if (published) rmSync(path, { force: true });
         published = false;
         return;
       }
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(tmp, JSON.stringify({ at: Date.now(), rows, panels }), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ at: Date.now(), rows, panels, viewer }), { mode: 0o600 });
       renameSync(tmp, path);
       published = true;
-      if (panels?.length) show(true);
+      if (panels?.length) show(true, added);
     } catch {
       // An unavailable cache must not interfere with Pi.
       try { rmSync(tmp, { force: true }); } catch {}
@@ -140,10 +143,15 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     function complete(data?: Status) {
       cancel?.();
       finished = finished.filter(row => Date.now() - row.endedAt! < 10000);
-      if (data?.fleet) publish(project(data, finished), data.fleet.entries, data.asyncSnapshot?.runs);
+      let idle = false;
+      if (data?.fleet) {
+        const rows = project(data, finished);
+        publish(rows, data.fleet.entries, data.asyncSnapshot?.runs);
+        idle = !rows.length;
+      }
       if (dirty) refresh();
       // Heartbeat only while displaying rows. A crashed Pi expires in Herdr.
-      else if (published) heartbeat = setTimeout(request, visible ? 1000 : 3000);
+      else if (published && !idle) heartbeat = setTimeout(request, visible ? 1000 : 3000);
       dirty = false;
     }
     pi.events.emit("subagents:rpc:v1:request", { version: 1, requestId, method: "status", params: {} });
@@ -161,7 +169,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     if (!active || !['subagent', 'subagent_workflow'].includes(event.toolName)) return;
     const progress = event.partialResult?.details?.progress;
     if (tabs && Array.isArray(progress)) foreground.set(event.toolCallId, progress.filter(Boolean)
-      .map((p: Progress) => ({ agent: p.agent, stats: summarize(p) })));
+      .map((p: Progress) => ({ agent: p.agent, stats: summarize(p, native) })));
     refresh();
   });
   pi.on("tool_execution_end", event => {
